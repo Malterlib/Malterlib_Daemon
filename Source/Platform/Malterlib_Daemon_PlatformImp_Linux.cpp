@@ -789,6 +789,51 @@ namespace NMib::NDaemon
 		if (!mp_pImp->f_DaemonValidate(mp_pOwner))
 			return EActionResult_Failure;
 
+		auto const &Params = mp_pOwner->f_GetDaemonParams();
+		auto const &fWaitOnce = Params.f_GetMainThreadWaitOnce();
+		auto const &fWake = Params.f_GetMainThreadWake();
+
+		// The signal handlers only signal the event, so this thread turns an interrupt into a wake of the main thread loop. A wake
+		// can arrive between the check of the interrupts and fWaitOnce, so fWake must stay pending until the next wait, as a
+		// wake of a GLib main context does
+		NAtomic::TCAtomic<bool> bStopWaker = false;
+		NStorage::TCUniquePointer<NThread::CThreadObject, NMemory::CDefaultAllocator> pWaker;
+		if (fWaitOnce)
+		{
+			pWaker = NThread::CThreadObject::fs_StartThread
+				(
+					[&](NThread::CThreadObject *_pThread) -> aint
+					{
+						while (!bStopWaker.f_Load())
+						{
+							mp_InterruptedEvent.f_Wait();
+							fWake();
+						}
+
+						return 0;
+					}
+					, "Daemon interrupts"
+				)
+			;
+		}
+
+		auto fStopWaker = [&]
+			{
+				if (!pWaker)
+					return;
+
+				bStopWaker = true;
+				mp_InterruptedEvent.f_Signal();
+				pWaker->f_Stop(true);
+				pWaker = nullptr;
+			}
+		;
+		auto StopWaker = g_OnScopeExit / [&]
+			{
+				fStopWaker();
+			}
+		;
+
 		bool bExit = false;
 		while (!bExit)
 		{
@@ -805,9 +850,17 @@ namespace NMib::NDaemon
 			if (Interrupts & EDaemonInterrupt_Resume)
 				fp_DaemonResume();
 
-			mp_InterruptedEvent.f_Wait();
+			if (fWaitOnce)
+			{
+				if (!Interrupts)
+					fWaitOnce();
+			}
+			else
+				mp_InterruptedEvent.f_Wait();
 		}
 
+		// The waker calls fWake once more when it stops, which can use what the daemon destroys
+		fStopWaker();
 		fp_DaemonDestroy();
 
 		return EActionResult_Success;

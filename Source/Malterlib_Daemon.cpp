@@ -472,6 +472,26 @@ namespace NMib::NDaemon
 		mp_bRequiresGraphicalSessionInUserMode = _bValue;
 	}
 
+	FMainThreadLoop const &CDaemonParams::f_GetMainThreadWaitOnce() const
+	{
+		return mp_fMainThreadWaitOnce;
+	}
+
+	FMainThreadLoop const &CDaemonParams::f_GetMainThreadWake() const
+	{
+		return mp_fMainThreadWake;
+	}
+
+	// While a Linux daemon runs, its main thread waits once on _fWaitOnce at a time instead of only waiting for signals, so
+	// that work queued to the main thread, such as the events of a user interface, gets processed. _fWake, called from
+	// another thread, makes the wait return, also when no wait is in progress yet: the next wait has to return right away.
+	// Signals reach the main thread through _fWake, since a signal handler can't safely call it
+	void CDaemonParams::f_SetMainThreadLoop(FMainThreadLoop const &_fWaitOnce, FMainThreadLoop const &_fWake)
+	{
+		mp_fMainThreadWaitOnce = _fWaitOnce;
+		mp_fMainThreadWake = _fWake;
+	}
+
 	CDaemonActionParam const &CDaemonParams::f_GetActionParam() const
 	{
 		return mp_ActionParam;

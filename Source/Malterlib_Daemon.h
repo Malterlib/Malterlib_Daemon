@@ -64,6 +64,7 @@ namespace NMib::NDaemon
 	using FErrorReporterYesNo = NFunction::TCFunction<EReportError (NStr::CStr const &_Error, EReportError _Default)>;
 	using CCommandLineVector = NContainer::TCVector<NMib::NStr::CStr>;
 	using COptionHandlerMap = NContainer::TCMap<NStr::CStr, NFunction::TCFunction<void (CCommandLineVector &_CommandLine)>>;
+	using FMainThreadLoop = NFunction::TCFunction<void ()>;
 
 	struct CDaemonParams
 	{
@@ -163,6 +164,10 @@ namespace NMib::NDaemon
 		bool f_GetRequiresGraphicalSessionInUserMode() const;
 		void f_SetRequiresGraphicalSessionInUserMode(bool _bValue);
 
+		FMainThreadLoop const &f_GetMainThreadWaitOnce() const;
+		FMainThreadLoop const &f_GetMainThreadWake() const;
+		void f_SetMainThreadLoop(FMainThreadLoop const &_fWaitOnce, FMainThreadLoop const &_fWake);
+
 	protected:
 		NMib::NStr::CStr fp_CleanDaemonName(NMib::NStr::CStr const &_DaemonName);
 		void fp_CopyElementsToCommandLine(CCommandLineVector const &_CommandLine);
@@ -195,6 +200,9 @@ namespace NMib::NDaemon
 		FErrorReporter mp_fReportError;
 		FErrorReporterYesNo mp_fReportErrorYesNo;
 		FInformationReporter mp_fReportInformation;
+
+		FMainThreadLoop mp_fMainThreadWaitOnce;
+		FMainThreadLoop mp_fMainThreadWake;
 
 		EExecutionPriority mp_ExecutionPriority = EExecutionPriority_Normal;
 
