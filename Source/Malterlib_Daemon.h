@@ -73,11 +73,11 @@ namespace NMib::NDaemon
 				, NStr::CStr const &_DisplayName
 				, NStr::CStr const &_DaemonDesc
 				, void *_pNativeHandle
-				, FImplementationFactory const &_fImplementationFactory = fg_Default()
-				, FProcessCommand const &_fProcessCommand = fg_Default()
-				, FErrorReporter const &_fErrorReporter = fg_Default()
-				, FInformationReporter const &_fInformationReporter = fg_Default()
-				, FErrorReporterYesNo const &_fErrorReporterYesNo = fg_Default()
+				, DMibKeepsArgument FImplementationFactory const &_fImplementationFactory = fg_Default()
+				, DMibKeepsArgument FProcessCommand const &_fProcessCommand = fg_Default()
+				, DMibKeepsArgument FErrorReporter const &_fErrorReporter = fg_Default()
+				, DMibKeepsArgument FInformationReporter const &_fInformationReporter = fg_Default()
+				, DMibKeepsArgument FErrorReporterYesNo const &_fErrorReporterYesNo = fg_Default()
 			)
 		;
 

@@ -35,11 +35,11 @@ namespace NMib::NDaemon
 			, NStr::CStr const &_DisplayName
 			, NStr::CStr const &_DaemonDesc
 			, void *_pNativeHandle
-			, FImplementationFactory const &_fImplementationFactory
-			, FProcessCommand const &_fProcessCommand
-			, FErrorReporter const &_fErrorReporter
-			, FInformationReporter const &_fInformationReporter
-			, FErrorReporterYesNo const &_fErrorReporterYesNo
+			, DMibKeepsArgument FImplementationFactory const &_fImplementationFactory
+			, DMibKeepsArgument FProcessCommand const &_fProcessCommand
+			, DMibKeepsArgument FErrorReporter const &_fErrorReporter
+			, DMibKeepsArgument FInformationReporter const &_fInformationReporter
+			, DMibKeepsArgument FErrorReporterYesNo const &_fErrorReporterYesNo
 		)
 		: mp_DaemonName(_DaemonName)
 		, mp_DisplayName(_DisplayName)
