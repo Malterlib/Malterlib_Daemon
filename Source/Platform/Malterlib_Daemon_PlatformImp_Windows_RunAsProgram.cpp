@@ -69,7 +69,7 @@ namespace NMib::NDaemon
 							{
 								if (Notification.m_Path == ServiceStateFileName && NFile::CFile::fs_ReadStringFromFile(DaemonStateFile, true) == "Stop")
 								{
-									CDaemon::CDetails::fs_AbortDebug();
+									CDaemon::fs_QuitDaemon();
 									return 0;
 								}
 							}

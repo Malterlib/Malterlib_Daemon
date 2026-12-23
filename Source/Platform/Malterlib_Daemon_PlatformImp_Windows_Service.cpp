@@ -25,6 +25,10 @@ namespace NMib::NDaemon
 
 	void CDaemon::CDetails::fs_AbortService()
 	{
+		// Without the handle the daemon runs as a program, which destroys itself once it stops waiting
+		if (!msp_pServiceStatusHandle)
+			return;
+
 		if (!msp_pThis->mp_pStopThread)
 		{
 			msp_ServiceStatus.dwWin32ExitCode = ERROR_SUCCESS_RESTART_REQUIRED;
