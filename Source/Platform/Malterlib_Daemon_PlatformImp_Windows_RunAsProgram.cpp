@@ -20,6 +20,8 @@ namespace NMib::NDaemon
 
 		CStr RootDirectory = fp_GetDaemonParams().f_GetRootDirectory();
 		CStr DaemonStateFile = RootDirectory / (NFile::CFile::fs_GetFileNoExt(NFile::CFile::fs_GetProgramPath()) + ".ServiceState");
+		NFile::CFile::fs_CreateDirectory(RootDirectory); // It can be missing the first time the daemon starts
+
 		NFile::CFile StateFile;
 		{
 			StateFile.f_Open(DaemonStateFile, NFile::EFileOpen_Write | NFile::EFileOpen_Temporary | NFile::EFileOpen_NoLocalCache | NFile::EFileOpen_ShareAll);
