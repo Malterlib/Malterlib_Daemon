@@ -6,6 +6,7 @@
 namespace NMib::NDaemon
 {
 	NThread::CMutual CDaemon::CDetails::msp_ServiceControlLock;
+	NThread::CEvent CDaemon::CDetails::msp_ProgramStopped;
 	SERVICE_STATUS CDaemon::CDetails::msp_ServiceStatus;
 	SERVICE_STATUS_HANDLE CDaemon::CDetails::msp_pServiceStatusHandle;
 	CDaemon::CDetails *CDaemon::CDetails::msp_pThis = nullptr;

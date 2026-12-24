@@ -72,6 +72,7 @@ namespace NMib::NDaemon
 		NStr::CStr fp_GetAddCommandLine() const;
 		static void WINAPI fsp_ServiceStart(DWORD _nArgs, LPWSTR *_pArgs);
 		static DWORD WINAPI fsp_ServiceInitialization(DWORD _nArgs, LPWSTR *_pArgs, DWORD *_pSpecificError);
+		static void fsp_OnEndSession();
 		static DWORD WINAPI fsp_ServiceCtrlHandler(DWORD _ControlCode, DWORD _EventType, void *_pEventData, void *_pContext);
 		void fp_DaemonResume();
 		void fp_DaemonPause();
@@ -89,6 +90,7 @@ namespace NMib::NDaemon
 		static CDetails *msp_pThis;
 		static bool msp_bIsShutdown;
 		static CTaskIconCleaner msp_TaskIcon;
+		static NThread::CEvent msp_ProgramStopped; // Set when a daemon that runs as a program has destroyed the app
 
 		CDaemon *mp_pOwner;
 		NStorage::TCUniquePointer<CDaemonImp> mp_pImp;

@@ -13,6 +13,16 @@ namespace NMib::NDaemon
 		PostMessage(msp_TaskIcon.m_pReportWindow, WM_NULL, 0, 0);
 	}
 
+	// Without this Windows would end the program in the middle of its connections, which the hosts at the other end take for a lost
+	// connection that can come back
+	void CDaemon::CDetails::fsp_OnEndSession()
+	{
+		CDaemon::fs_QuitDaemon();
+
+		// Windows doesn't wait longer than five seconds
+		msp_ProgramStopped.f_WaitTimeout(4.0);
+	}
+
 	EActionResult CDaemon::CDetails::f_RunAsProgram(bool _bDebug)
 	{
 		if (fp_GetDaemonParams().f_GetDetachConsole())
@@ -89,6 +99,9 @@ namespace NMib::NDaemon
 
 		pAbortStarted->f_Wait();
 
+		// Before the app connects to anything
+		NMib::NPlatform::fg_SetEndSessionHandler(&fsp_OnEndSession);
+
 		fp_DaemonCreate();
 
 		NFile::CFile PIDFile;
@@ -123,6 +136,9 @@ namespace NMib::NDaemon
 			NProcess::NPlatform::fg_Process_WaitForTermination();
 
 		fp_DaemonDestroy();
+
+		msp_ProgramStopped.f_SetSignaled();
+		NMib::NPlatform::fg_SetEndSessionHandler(nullptr);
 
 		return EActionResult_Success;
 	}
