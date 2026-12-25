@@ -8,9 +8,9 @@ namespace NMib::NDaemon
 {
 	struct CDaemon;
 
-	struct CGentoo : public CDaemonSystemInterfaceShared
+	struct COpenRC : public CDaemonSystemInterfaceShared
 	{
-		CGentoo(CDaemon *_pOwner);
+		COpenRC(CDaemon *_pOwner);
 
 		static bool fs_IsSupported();
 
@@ -27,24 +27,13 @@ namespace NMib::NDaemon
 		virtual bool f_SupportsAutoRestart() const override;
 
 	private:
-		// These values are taken from /usr/libexec/rc/sh/openrc-run.sh
-		enum EGentooDaemonStatus
-		{
-			EGentooDaemonStatus_Started         = 0
-			, EGentooDaemonStatus_Stopped       = 3
-			, EGentooDaemonStatus_Crashed       = 32
-			, EGentooDaemonStatus_Inactive      = 16
-			, EGentooDaemonStatus_Starting      = 8
-			, EGentooDaemonStatus_Stopping      = 4
-			, EGentooDaemonStatus_InvalidDaemon = 255
-		};
-
 		NStr::CStr fp_GetScriptDirectory(EDaemonMode _Mode) const;
 		NStr::CStr fp_GetScriptPath(CDaemonParams const &_Params) const;
 		bool fp_IsScriptThisExecutable(CDaemonParams const &_Params) const;
 		NStr::CStr fp_CreateScriptFromParams(CDaemonParams const &_Params) const;
-		EGentooDaemonStatus fp_GetStatus(NStr::CStr const &_ScriptFilePath);
+		bool fp_IsRunning(NStr::CStr const &_ScriptFilePath);
 		bool fp_GetStatusAdded(NStr::CStr const &_DaemonName);
+		EActionResult fp_AddToRunlevel(NStr::CStr const &_DaemonName);
 
 		NStr::CStr mp_ScriptDirectory;
 	};

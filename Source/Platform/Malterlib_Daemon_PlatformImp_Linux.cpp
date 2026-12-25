@@ -4,7 +4,7 @@
 #include <Mib/Daemon/Daemon>
 #include <signal.h>
 #include "Malterlib_Daemon_PlatformImp_Linux_Systemd.h"
-#include "Malterlib_Daemon_PlatformImp_Linux_Gentoo.h"
+#include "Malterlib_Daemon_PlatformImp_Linux_OpenRC.h"
 #include "Malterlib_Daemon_PlatformImp_Linux_Script.h"
 
 #include <errno.h>
@@ -82,10 +82,10 @@ namespace NMib::NDaemon
 			DMibLog(DebugVerbose1, "Systemd supported.", 0);
 			mp_pDaemonIntegration = fg_Construct<CSystemd>(_pOwner);
 		}
-		else if (CGentoo::fs_IsSupported())
+		else if (COpenRC::fs_IsSupported())
 		{
-			DMibLog(DebugVerbose1, "Gentoo supported.", 0);
-			mp_pDaemonIntegration = fg_Construct<CGentoo>(_pOwner);
+			DMibLog(DebugVerbose1, "OpenRC supported.", 0);
+			mp_pDaemonIntegration = fg_Construct<COpenRC>(_pOwner);
 		}
 		else if (CScript::fs_IsSupported())
 		{
@@ -946,7 +946,7 @@ namespace NMib::NDaemon
 
 			if (CSystemd::fs_IsSupported())
 				m_SupportedFeatures |= EDaemonFeature_LocalUserDaemon | EDaemonFeature_AllUsersDaemon;
-			else if (CGentoo::fs_IsSupported())
+			else if (COpenRC::fs_IsSupported())
 			{
 			}
 			else if (CScript::fs_IsSupported())
