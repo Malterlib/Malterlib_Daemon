@@ -81,6 +81,12 @@ namespace NMib::NDaemon
 		{
 			if (NStr::fg_CharIsAnsiAlphabetical(*pParse) || NStr::fg_CharIsNumber(*pParse) || *pParse == '/' || *pParse == '_')
 				Return.f_AddChar(*pParse);
+			else if (*pParse == '$' || *pParse == '%')
+			{
+				// systemd expands variables and specifiers after it has decoded \x escapes
+				Return.f_AddChar(*pParse);
+				Return.f_AddChar(*pParse);
+			}
 			else
 				Return += "\\x{nfh,sf0,sj2}"_f << *pParse;
 		}
@@ -179,7 +185,7 @@ namespace NMib::NDaemon
 	{
 		NStr::CStr Conf;
 
-		Conf += NStr::CStr::CFormat("[Unit]\nDescription={}\n") << _Params.f_GetDaemonDisplayName();
+		Conf += NStr::CStr::CFormat("[Unit]\nDescription={}\n") << _Params.f_GetDaemonDisplayName().f_Replace("%", "%%");
 		if (_Params.f_GetRequiresGraphicalSessionInUserMode() && _Params.f_GetDaemonMode() != EDaemonMode_Global)
 		{
 			Conf += "After=graphical-session.target\n";
@@ -191,8 +197,8 @@ namespace NMib::NDaemon
 
 		Conf += NStr::CStr::CFormat("[Service]\nExecStart={}\n") << fsg_GetExecutableCommand(_Params);
 		Conf += "KillMode=mixed\n";
-		Conf += NStr::CStr::CFormat("TimeoutStopSec={}\n") << _Params.f_GetMaxShutdownTime().f_ToInt();
-		Conf += NStr::CStr::CFormat("WorkingDirectory={}\n") << NFile::CFile::fs_GetPath(_Params.f_GetExecutablePath());
+		Conf += NStr::CStr::CFormat("TimeoutStopSec={}\n") << _Params.f_GetMaxShutdownSeconds();
+		Conf += NStr::CStr::CFormat("WorkingDirectory={}\n") << NFile::CFile::fs_GetPath(_Params.f_GetExecutablePath()).f_Replace("%", "%%");
 		if (!_Params.f_GetRunAsUser().f_IsEmpty())
 			Conf += NStr::CStr::CFormat("User={}\n") << _Params.f_GetRunAsUser();
 		if (!_Params.f_GetRunAsGroup().f_IsEmpty())

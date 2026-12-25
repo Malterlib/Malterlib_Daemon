@@ -20,8 +20,6 @@ namespace
 
 	struct CDaemon_Tests : public CTest
 	{
-		CDaemon_Tests();
-
 		static NMib::NStr::CStr fs_GetTestPath(NMib::NStr::CStr const &_TestPath, NMib::NStr::CStr const &_Test);
 
 		NMib::NProcess::CProxiedLaunchClient &f_GetClient();
@@ -65,18 +63,6 @@ namespace
 		NMib::NStr::CStr m_RunAsUser;
 		NMib::NStr::CStr m_RunAsGroup;
 	};
-
-	CDaemon_Tests::CDaemon_Tests()
-	{
-		m_DaemonName
-			= "Malterlib_TestDaemon_"
-			+ NMib::NCryptography::fg_GetHashedUuidString
-			(
-				NMib::NFile::CFile::fs_GetProgramPath()
-				, NMib::NCryptography::CUniversallyUniqueIdentifier("{469e17ec-9536-44bc-8c8d-ab80a5dcbf13}")
-			)
-		;
-	}
 
 	NMib::NStr::CStr CDaemon_Tests::fs_GetTestPath(NMib::NStr::CStr const &_TestPath, NMib::NStr::CStr const &_Test)
 	{
@@ -629,6 +615,16 @@ namespace
 		DMibTestPath(_Desc);
 		m_DaemonDirectory = _Path;
 
+		// systemd refuses to start a service more than five times in ten seconds, also when it was removed and added again in between.
+		m_DaemonName
+			= "Malterlib_TestDaemon_"
+			+ NMib::NCryptography::fg_GetHashedUuidString
+			(
+				NMib::NFile::CFile::fs_GetProgramPath() + "/" + _Path
+				, NMib::NCryptography::CUniversallyUniqueIdentifier("{469e17ec-9536-44bc-8c8d-ab80a5dcbf13}")
+			)
+		;
+
 		{
 			DMibTestPath("DefaultUser");
 			f_TestLocalUserDaemon(_bUnsupported);
@@ -707,7 +703,7 @@ namespace
 
 			NMib::NStr::CStr EvilDir = NMib::NStr::CWStr(str_utf16("'Evil' Dir 日本語 ÖÖÖ $(Bash) (Paren)"));
 #ifndef DPlatformFamily_Windows
-			EvilDir += " \"From hell\"";
+			EvilDir += " \"From hell\" $$ ${HOME} %h `Bash`";
 #endif
 			f_DoTestsInPath
 				(
