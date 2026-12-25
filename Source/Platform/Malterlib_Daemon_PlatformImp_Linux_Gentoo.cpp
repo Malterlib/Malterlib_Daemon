@@ -6,6 +6,7 @@
 
 #define DInitD "/etc/init.d"
 #define DRCUpdateBin "/sbin/rc-update"
+#define DOpenRCRunBin "/sbin/openrc-run"
 #define DGentooReleaseFile "/etc/gentoo-release"
 
 namespace NMib::NDaemon
@@ -24,8 +25,6 @@ namespace NMib::NDaemon
 		}
 		else if (!_Params.f_GetRunAsGroup().f_IsEmpty())
 			Result += NStr::CStr::CFormat("-g {} ") << _Params.f_GetRunAsGroup();
-
-		Result += NStr::CStr::CFormat("-d {} ") << NFile::CFile::fs_GetPath(_Params.f_GetExecutablePath()).f_EscapeStr();
 
 		return Result;
 	}
@@ -93,7 +92,11 @@ namespace NMib::NDaemon
 
 	bool CGentoo::fs_IsSupported()
 	{
-		return NFile::CFile::fs_FileExists(NStr::CStr(DInitD)) && NFile::CFile::fs_FileExists(NStr::CStr(DGentooReleaseFile)) && NFile::CFile::fs_FileExists(NStr::CStr(DRCUpdateBin));
+		return NFile::CFile::fs_FileExists(NStr::CStr(DInitD))
+			&& NFile::CFile::fs_FileExists(NStr::CStr(DGentooReleaseFile))
+			&& NFile::CFile::fs_FileExists(NStr::CStr(DRCUpdateBin))
+			&& NFile::CFile::fs_FileExists(NStr::CStr(DOpenRCRunBin))
+		;
 	}
 
 	CGentoo::CGentoo(CDaemon *_pOwner)
@@ -160,10 +163,21 @@ namespace NMib::NDaemon
 			return EActionResult_Failure;
 		}
 
-		if (fp_GetStatus(ScriptFilePath) == EGentooDaemonStatus_Started)
+		EGentooDaemonStatus Status = fp_GetStatus(ScriptFilePath);
+		if (Status == EGentooDaemonStatus_Started)
 		{
 			mp_pOwner->f_ReportInformation("Start daemon", NStr::CStr::CFormat("Daemon was already running: {}") << ScriptFilePath);
 			return EActionResult_Success;
+		}
+
+		// OpenRC counts a crashed daemon as started and doesn't start it until its state is reset
+		if (Status == EGentooDaemonStatus_Crashed)
+		{
+			if (!NMib::NProcess::CProcessLaunch::fs_LaunchBlock(ScriptFilePath, "zap", Result, Error, ExitCode) || ExitCode)
+			{
+				mp_pOwner->f_ReportError(NStr::CStr::CFormat("Error resetting crashed daemon {}\nReturned with code {}: {}") << ScriptFilePath << ExitCode << Error);
+				return EActionResult_Failure;
+			}
 		}
 
 		if (!NMib::NProcess::CProcessLaunch::fs_LaunchBlock(ScriptFilePath, "start", Result, Error, ExitCode) || ExitCode)
@@ -252,7 +266,7 @@ namespace NMib::NDaemon
 	{
 		NStr::CStr Script;
 
-		Script += "#!/sbin/runscript\n\n";
+		Script += "#!" DOpenRCRunBin "\n\n";
 
 		Script += "# Author: " DMibStringize(DProductContact) "\n\n";
 
@@ -262,11 +276,7 @@ namespace NMib::NDaemon
 		Script += NStr::CStr::CFormat("DESC={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetDaemonDisplayName());
 		Script += NStr::CStr::CFormat("DAEMON={}\n") << NMib::NStr::fg_StrEscapeBashDoubleQuotes(_Params.f_GetExecutablePath());
 		Script += NStr::CStr::CFormat("NAME={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetDaemonName());
-		Script
-			+= NStr::CStr::CFormat("DAEMON_ARGS=( '-Service' {} '-Daemonize' {} )\n")
-			<< NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetDaemonName())
-			<< NMib::NStr::fg_StrEscapeBashSingleQuotes(PidFilePath)
-		;
+		Script += NStr::CStr::CFormat("DAEMON_DIRECTORY={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(NFile::CFile::fs_GetPath(_Params.f_GetExecutablePath()));
 		Script += NStr::CStr::CFormat("PIDFILE={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(PidFilePath);
 		Script += NStr::CStr::CFormat("STOPTIMEOUT={}\n") << _Params.f_GetMaxShutdownTime().f_ToInt();
 		// io_uring rings are charged against RLIMIT_MEMLOCK, whose default ceiling of a few megabytes makes the
@@ -274,11 +284,12 @@ namespace NMib::NDaemon
 		// to the hard limit at startup
 
 		auto PriorityGrant = NSys::fg_Process_GetLinuxPriorityGrant(_Params.f_GetExecutionPriority());
-		NStr::CStr PriorityLimits = NStr::CStr::CFormat(" -e {}") << PriorityGrant.m_NiceLimit;
+		NStr::CStr PriorityLimits = NStr::CStr::CFormat(" -He {}") << PriorityGrant.m_NiceLimit;
 		if (PriorityGrant.m_RealTimePriorityLimit)
-			PriorityLimits += NStr::CStr::CFormat(" -r {}") << PriorityGrant.m_RealTimePriorityLimit;
+			PriorityLimits += NStr::CStr::CFormat(" -Hr {}") << PriorityGrant.m_RealTimePriorityLimit;
 
-		Script += NStr::CStr::CFormat("rc_ulimit=\"-H -l unlimited{}\"\n") << PriorityLimits;
+		// OpenRC only accepts pairs of an option and its value
+		Script += NStr::CStr::CFormat("rc_ulimit=\"-Hl unlimited{}\"\n") << PriorityLimits;
 		if (PriorityGrant.m_StartNice)
 			Script += NStr::CStr::CFormat("export SSD_NICELEVEL={}\n") << PriorityGrant.m_StartNice;
 
@@ -287,7 +298,6 @@ namespace NMib::NDaemon
 		Script += "depend() {\n"
 			"	need net\n"
 			"	need localmount\n"
-			"	need net\n"
 			"	after bootmisc\n"
 			"}\n\n"
 		;
@@ -304,41 +314,23 @@ namespace NMib::NDaemon
 			Script += NStr::CStr::CFormat("		chown {1}:{2} {0}\n") << PidFileDirectory << _Params.f_GetRunAsUser() << _Params.f_GetRunAsGroup();
 		Script += "	fi\n}\n\n";
 
-		/*
-		# Return
-		#   0 if daemon has been started
-		#   1 if daemon was already running
-		#   2 if daemon could not be started
-		*/
 		Script += NStr::CStr::CFormat
 			(
 				"start() {{\n"
 				"	checkconfig\n"
 				"	ebegin \"Starting $NAME\"\n"
-				"	start-stop-daemon --start --quiet --pidfile \"$PIDFILE\" --exec \"$DAEMON\" {0} --test > /dev/null || return 1\n"
-				"	start-stop-daemon --start --quiet --pidfile \"$PIDFILE\" --exec \"$DAEMON\" {0} -- \"${{DAEMON_ARGS[@]:0}\" || return 2\n"
+				"	start-stop-daemon --start --quiet --pidfile \"$PIDFILE\" --exec \"$DAEMON\" {0} -d \"$DAEMON_DIRECTORY\""
+				" -- -Service \"$NAME\" -Daemonize \"$PIDFILE\"\n"
 				"	eend $?\n"
 				"}\n\n"
 			)
 			<< fsg_GetStartStopDaemonParams(_Params)
 		;
 
-		/*
-		# Return
-		#   0 if daemon has been stopped
-		#   1 if daemon was already stopped
-		#   2 if daemon could not be stopped
-		#   other if a failure occurred
-		*/
 		Script += "stop() {\n"
 			"	ebegin \"Stopping $NAME\"\n"
-			"	start-stop-daemon --stop --quiet --retry=TERM/$STOPTIMEOUT/KILL/5 --pidfile \"$PIDFILE\" --name \"$NAME\"\n"
-			"	RETVAL=\"$?\"\n"
-			"	[ \"$RETVAL\" = 2 ] && eend 2\n"
-			"	start-stop-daemon --stop --quiet --retry=0/$STOPTIMEOUT/KILL/5 --exec \"$DAEMON\"\n"
-			"	[ \"$?\" = 2 ] && eend 2\n"
-			"	rm -f \"$PIDFILE\"\n"
-			"	eend \"$RETVAL\"\n"
+			"	start-stop-daemon --stop --quiet --retry=TERM/$STOPTIMEOUT/KILL/5 --pidfile \"$PIDFILE\"\n"
+			"	eend $?\n"
 			"}\n\n"
 		;
 

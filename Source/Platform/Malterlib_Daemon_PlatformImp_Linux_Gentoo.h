@@ -27,7 +27,7 @@ namespace NMib::NDaemon
 		virtual bool f_SupportsAutoRestart() const override;
 
 	private:
-		// These values are taken from /lib64/rc/runscript.sh
+		// These values are taken from /usr/libexec/rc/sh/openrc-run.sh
 		enum EGentooDaemonStatus
 		{
 			EGentooDaemonStatus_Started         = 0
