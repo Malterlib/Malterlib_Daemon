@@ -233,7 +233,6 @@ namespace NMib::NDaemon
 		, EDaemonFeature_AllUsersDaemon    = DMibBit(1)
 		, EDaemonFeature_LocalUserDaemon   = DMibBit(2)
 		, EDaemonFeature_EscapedPathBroken = DMibBit(3)
-		, EDaemonFeature_EscapeCharBroken  = DMibBit(4)
 	};
 
 	struct CDaemon

@@ -24,15 +24,6 @@ namespace NMib::NDaemon
 			}
 		}
 
-		if (CDaemon::fs_SupportedFeatures() & EDaemonFeature_EscapeCharBroken)
-		{
-			if (NStr::CStr(NMib::NFile::CFile::fs_GetProgramDirectory()).f_FindChars("\"$`\\") >= 0)
-			{
-				mp_pOwner->f_ReportError("The daemon is in a directory with characters (\", $, `, \\) that are unsupported on this Linux distribution");
-				bRet = false;
-			}
-		}
-
 		if (!_Params.f_GetDaemonGroup().f_IsEmpty())
 		{
 			mp_pOwner->f_ReportError("Daemon groups are not supported on this platform");

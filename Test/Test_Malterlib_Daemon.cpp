@@ -705,13 +705,7 @@ namespace
 #ifndef DPlatformFamily_Windows
 			EvilDir += " \"From hell\" $$ ${HOME} %h `Bash`";
 #endif
-			f_DoTestsInPath
-				(
-					"EvilDir"
-					, EvilDir
-					, !!(NMib::NDaemon::CDaemon::fs_SupportedFeatures() & (NMib::NDaemon::EDaemonFeature_EscapedPathBroken | NMib::NDaemon::EDaemonFeature_EscapeCharBroken))
-				)
-			;
+			f_DoTestsInPath("EvilDir", EvilDir, !!(NMib::NDaemon::CDaemon::fs_SupportedFeatures() & NMib::NDaemon::EDaemonFeature_EscapedPathBroken));
 
 			NMib::NStr::CStr SlightlyLessEvilDir = NMib::NStr::CWStr(str_utf16("'Evil' Dir 日本語 ÖÖÖ (Paren)"));
 

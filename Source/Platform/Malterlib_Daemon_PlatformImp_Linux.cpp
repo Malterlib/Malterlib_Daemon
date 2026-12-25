@@ -3,7 +3,6 @@
 
 #include <Mib/Daemon/Daemon>
 #include <signal.h>
-#include "Malterlib_Daemon_PlatformImp_Linux_Upstart.h"
 #include "Malterlib_Daemon_PlatformImp_Linux_Systemd.h"
 #include "Malterlib_Daemon_PlatformImp_Linux_Gentoo.h"
 #include "Malterlib_Daemon_PlatformImp_Linux_Script.h"
@@ -82,11 +81,6 @@ namespace NMib::NDaemon
 		{
 			DMibLog(DebugVerbose1, "Systemd supported.", 0);
 			mp_pDaemonIntegration = fg_Construct<CSystemd>(_pOwner);
-		}
-		else if (CUpstart::fs_IsSupported())
-		{
-			DMibLog(DebugVerbose1, "Upstart supported.", 0);
-			mp_pDaemonIntegration = fg_Construct<CUpstart>(_pOwner);
 		}
 		else if (CGentoo::fs_IsSupported())
 		{
@@ -930,8 +924,6 @@ namespace NMib::NDaemon
 
 					if (Contents.f_StartsWith("Fedora release 18 ") || Contents.f_StartsWith("Fedora release 19 "))
 						m_SupportedFeatures |= EDaemonFeature_EscapedPathBroken;
-					else if (Contents.f_StartsWith("CentOS release 6.") || Contents.f_StartsWith("Red Hat Enterprise Linux Server release 6."))
-						m_SupportedFeatures |= EDaemonFeature_EscapeCharBroken; // Upstart escape character is broken
 				}
 			}
 			catch (NMib::NException::CException const &)
@@ -952,23 +944,7 @@ namespace NMib::NDaemon
 			{
 			}
 
-			try
-			{
-				if (NMib::NFile::CFile::fs_FileExists(NStr::CStr("/etc/lsb-release")))
-				{
-					NStr::CStr Contents = NMib::NFile::CFile::fs_ReadStringFromFile(NStr::CStr("/etc/lsb-release"));
-
-					if (Contents.f_Find("DISTRIB_ID=Ubuntu") != -1)
-						m_SupportedFeatures |= EDaemonFeature_EscapeCharBroken; // Upstart escape character is broken
-				}
-			}
-			catch (NMib::NException::CException const &)
-			{
-			}
-
 			if (CSystemd::fs_IsSupported())
-				m_SupportedFeatures |= EDaemonFeature_LocalUserDaemon | EDaemonFeature_AllUsersDaemon;
-			else if (CUpstart::fs_IsSupported())
 				m_SupportedFeatures |= EDaemonFeature_LocalUserDaemon | EDaemonFeature_AllUsersDaemon;
 			else if (CGentoo::fs_IsSupported())
 			{
@@ -1027,8 +1003,7 @@ namespace NMib::NDaemon
 	}
 
 	// Change the max shutdown time of the installed daemon to the one in the parameters and leave the daemon running.
-	// systemd uses it at once, or for a daemon for all users when the user logs in again. The init scripts use it at the next stop, and
-	// Upstart when the daemon has been stopped and started again.
+	// systemd uses it at once, or for a daemon for all users when it is restarted or the user logs in again. The init scripts use it at the next stop.
 	EActionResult CDaemon::f_Update()
 	{
 		return mp_pDetails->f_Update();
