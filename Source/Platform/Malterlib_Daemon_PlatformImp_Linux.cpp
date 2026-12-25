@@ -374,13 +374,17 @@ namespace NMib::NDaemon
 			Params.m_Parameters = NStr::CStr::CFormat("-Service {} --OutputPID") << mp_pOwner->mp_Params.f_GetDaemonName();
 
 			if (!mp_pOwner->mp_Params.f_GetRunAsUser().f_IsEmpty())
+			{
+				// As systemd does, give the daemon the groups of its user
 				Params.m_RunAsUser = mp_pOwner->mp_Params.f_GetRunAsUser();
+				Params.m_bIncludeUserGroups = true;
+			}
 			else
 				Params.m_bMakeEffectiveUserReal = true;
 
 			if (!mp_pOwner->mp_Params.f_GetRunAsGroup().f_IsEmpty())
 				Params.m_RunAsGroup = mp_pOwner->mp_Params.f_GetRunAsGroup();
-			else
+			else if (mp_pOwner->mp_Params.f_GetRunAsUser().f_IsEmpty())
 				Params.m_bMakeEffectiveGroupReal = true;
 
 			Params.m_bShowLaunched = false;
@@ -525,13 +529,17 @@ namespace NMib::NDaemon
 					Params.m_Parameters = NStr::CStr::CFormat("-Service {}") << mp_pOwner->mp_Params.f_GetDaemonName();
 
 					if (!mp_pOwner->mp_Params.f_GetRunAsUser().f_IsEmpty())
+					{
+						// As systemd does, give the daemon the groups of its user
 						Params.m_RunAsUser = mp_pOwner->mp_Params.f_GetRunAsUser();
+						Params.m_bIncludeUserGroups = true;
+					}
 					else
 						Params.m_bMakeEffectiveUserReal = true;
 
 					if (!mp_pOwner->mp_Params.f_GetRunAsGroup().f_IsEmpty())
 						Params.m_RunAsGroup = mp_pOwner->mp_Params.f_GetRunAsGroup();
-					else
+					else if (mp_pOwner->mp_Params.f_GetRunAsUser().f_IsEmpty())
 						Params.m_bMakeEffectiveGroupReal = true;
 
 					Params.m_bShowLaunched = false;
@@ -587,11 +595,11 @@ namespace NMib::NDaemon
 					{
 						auto Interrupts = mp_InterruptedReason.f_Exchange(EDaemonInterrupt_None);
 						if (Interrupts & EDaemonInterrupt_Pause)
-							kill(Launcher.f_GetProcessID(), SIGTSTP);
+							Launcher.f_Signal(SIGTSTP);
 						if (Interrupts & EDaemonInterrupt_Resume)
-							kill(Launcher.f_GetProcessID(), SIGCONT);
+							Launcher.f_Signal(SIGCONT);
 						if (Interrupts & EDaemonInterrupt_Exit)
-							kill(Launcher.f_GetProcessID(), SIGTERM);
+							Launcher.f_Signal(SIGTERM);
 						if (!bExit)
 							mp_InterruptedEvent.f_Wait();
 					}
