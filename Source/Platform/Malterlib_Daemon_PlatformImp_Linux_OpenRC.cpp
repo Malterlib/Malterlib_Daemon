@@ -7,6 +7,7 @@
 #define DInitD "/etc/init.d"
 #define DOpenRCRunBin "/sbin/openrc-run"
 #define DSoftLevelFile "/run/openrc/softlevel"
+#define DStartedDirectory "/run/openrc/started"
 
 namespace NMib::NDaemon
 {
@@ -39,51 +40,6 @@ namespace NMib::NDaemon
 		return NStr::CStr::CFormat("{}/{}") << ScriptFileDirectory << fsg_GetScriptFilename(_Params);
 	}
 
-	bool COpenRC::fp_IsScriptThisExecutable(CDaemonParams const &_Params) const
-	{
-		NStr::CStr ScriptFilePath = fp_GetScriptPath(_Params);
-		NStr::CStr Contents;
-
-		try
-		{
-			Contents = NFile::CFile::fs_ReadStringFromFile(NStr::CStr(ScriptFilePath), true);
-		}
-		catch (NFile::CExceptionFile const &_Exception)
-		{
-			mp_pOwner->f_ReportError(NStr::CStr::CFormat("Failed to read existing file: {}") << _Exception.f_GetErrorStr());
-			return false;
-		}
-
-		while (!Contents.f_IsEmpty())
-		{
-			aint NewLinePos = Contents.f_Find("\n");
-			if (NewLinePos == -1)
-				break;
-
-			NStr::CStr Line = Contents.f_Left(NewLinePos);
-			Contents = Contents.f_Delete(0, NewLinePos + 1);
-
-			NStr::CStr Value;
-			aint nParsed;
-
-			(NStr::CStr::CParse("DAEMON={}") >> Value).f_Parse(Line, nParsed);
-			if (nParsed == 1)
-			{
-				NStr::CStr ExpectedExec = NMib::NStr::fg_StrEscapeBashDoubleQuotes(_Params.f_GetExecutablePath());
-				if (ExpectedExec.f_CmpNoCase(Value) == 0)
-					return true;
-				else
-				{
-					mp_pOwner->f_ReportError(NStr::CStr::CFormat("Daemon name is already in use: {} and '{}' != '{}'") << ScriptFilePath << Value << ExpectedExec);
-					return false;
-				}
-			}
-		}
-
-		mp_pOwner->f_ReportError(NStr::CStr::CFormat("Unable to find executable in {}") << ScriptFilePath);
-		return false;
-	}
-
 	bool COpenRC::fs_IsSupported()
 	{
 		// OpenRC can be installed without having booted the system. Only booting with it writes the runlevel
@@ -95,7 +51,7 @@ namespace NMib::NDaemon
 	}
 
 	COpenRC::COpenRC(CDaemon *_pOwner)
-		: CDaemonSystemInterfaceShared(_pOwner, ESupportedFeature_None)
+		: CDaemonSystemInterfaceLauncher(_pOwner)
 	{
 		if (NFile::CFile::fs_FileExists(NStr::CStr(DInitD)))
 			mp_ScriptDirectory = DInitD;
@@ -126,9 +82,10 @@ namespace NMib::NDaemon
 
 		for (auto &Line : ListResult.f_SplitLine<true>())
 		{
-			NStr::CStr Runlevels = Line;
-			if (fg_GetStrSep(Runlevels, "|").f_Trim() == _DaemonName)
-				return true;
+			// The runlevel is empty for a service that isn't in it, which verbose listings include
+			NStr::CStr Runlevel = Line;
+			if (fg_GetStrSep(Runlevel, "|").f_Trim() == _DaemonName)
+				return !Runlevel.f_Trim().f_IsEmpty();
 		}
 
 		return false;
@@ -178,7 +135,8 @@ namespace NMib::NDaemon
 			return EActionResult_Failure;
 		}
 
-		if (fp_IsRunning(ScriptFilePath))
+		// Without OpenRC counting the daemon as started, it would not stop the daemon at shutdown. Starting it again corrects that
+		if (fp_IsRunning(ScriptFilePath) && NFile::CFile::fs_FileExists(NStr::CStr(NStr::CStr::CFormat("{}/{}") << DStartedDirectory << fsg_GetScriptFilename(_Params))))
 		{
 			mp_pOwner->f_ReportInformation("Start daemon", NStr::CStr::CFormat("Daemon was already running: {}") << ScriptFilePath);
 			return EActionResult_Success;
@@ -238,8 +196,12 @@ namespace NMib::NDaemon
 		// OpenRC reports success without stopping a daemon that it doesn't count as started, as after its state was reset by hand
 		if (fp_IsRunning(ScriptFilePath))
 		{
-			mp_pOwner->f_ReportError(NStr::CStr::CFormat("Daemon {} is still running") << ScriptFilePath);
-			return EActionResult_Failure;
+			NStr::CStr Parameters = NProcess::CProcessLaunchParams::fs_GetParams({fsp_GetLauncherPath(_Params), "stop"});
+			if (!NMib::NProcess::CProcessLaunch::fs_LaunchBlock("/bin/sh", Parameters, Result, Error, ExitCode) || ExitCode)
+			{
+				mp_pOwner->f_ReportError(NStr::CStr::CFormat("Error stopping daemon {}\nReturned with code {}: {}") << ScriptFilePath << ExitCode << Error);
+				return EActionResult_Failure;
+			}
 		}
 
 		mp_pOwner->f_ReportInformation("Stop daemon", NStr::CStr::CFormat("Daemon {} was successfully stopped") << ScriptFilePath);
@@ -261,7 +223,7 @@ namespace NMib::NDaemon
 			return EActionResult_Failure;
 		if (!bSerivceExists)
 		{
-			mp_pOwner->f_ReportInformation("Stop Daemon", NStr::CStr::CFormat("Daemon is not installed at '{}' so it was not restarted") << ScriptFilePath);
+			mp_pOwner->f_ReportInformation("Restart daemon", NStr::CStr::CFormat("Daemon is not installed at '{}' so it was not restarted") << ScriptFilePath);
 			return EActionResult_Success;
 		}
 
@@ -287,85 +249,41 @@ namespace NMib::NDaemon
 
 		Script += "# Author: " DMibStringize(DProductContact) "\n\n";
 
-		NStr::CStr PidFilePath = NStr::CStr::CFormat("/var/run/{0}/{0}.pid") << _Params.f_GetDaemonName();
-
 		Script += NStr::CStr::CFormat("description={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetDaemonDescription());
-		Script += NStr::CStr::CFormat("DAEMON={}\n") << NMib::NStr::fg_StrEscapeBashDoubleQuotes(_Params.f_GetExecutablePath());
-		Script += NStr::CStr::CFormat("DAEMON_DIRECTORY={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(NFile::CFile::fs_GetPath(_Params.f_GetExecutablePath()));
 		Script += NStr::CStr::CFormat("NAME={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetDaemonName());
-		Script += NStr::CStr::CFormat("PIDFILE={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(PidFilePath);
-		Script += NStr::CStr::CFormat("STOPTIMEOUT={}\n\n") << _Params.f_GetMaxShutdownSeconds();
+		Script += NStr::CStr::CFormat("LAUNCHER={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(fsp_GetLauncherPath(_Params));
 
 		// OpenRC refuses to start a service that needs a missing one, and not every distribution has these. At shutdown it only waits a minute
 		// for the services that want localmount before it unmounts, unless they have no timeout
-		Script += "depend()\n"
-			"{\n"
-			"	want localmount\n"
-			"	use net\n"
-			"	after bootmisc\n"
-			"	keyword -timeout\n"
-			"}\n\n"
-		;
+		Script += R"-----(
+depend()
+{
+	want localmount
+	use net
+	after bootmisc netmount
+	keyword -timeout
+}
 
-		// The daemon starts and stops itself, since the options of start-stop-daemon differ between distributions
-		Script += "run_daemon()\n"
-			"{\n"
-			"	\"$DAEMON\" -Service \"$NAME\" -Daemonize \"$PIDFILE\" \"$@\"\n"
-			"}\n\n"
-		;
+start()
+{
+	ebegin "Starting $NAME"
+	# A daemon that still runs although OpenRC counts it as stopped would keep running through a restart
+	/bin/sh "$LAUNCHER" stop > /dev/null && /bin/sh "$LAUNCHER" start
+	eend $?
+}
 
-		// The exit code 1 of the daemon means that it already runs or was already stopped, but also that it failed early
-		Script += "is_running()\n"
-			"{\n"
-			"	[ -s \"$PIDFILE\" ] && [ -d \"/proc/$(cat \"$PIDFILE\")\" ]\n"
-			"}\n\n"
-		;
+stop()
+{
+	ebegin "Stopping $NAME"
+	/bin/sh "$LAUNCHER" stop
+	eend $?
+}
 
-		// io_uring rings are charged against RLIMIT_MEMLOCK, whose default ceiling of a few megabytes makes the
-		// io loops fall back to epoll. Only the hard limits are lifted, as the process raises its own soft limits
-		// at startup. The ulimit of some shells can't set the priorities
-		auto PriorityGrant = NSys::fg_Process_GetLinuxPriorityGrant(_Params.f_GetExecutionPriority());
-		NStr::CStr Limits = NStr::CStr::CFormat("--memlock=:unlimited --nice=:{}") << PriorityGrant.m_NiceLimit;
-		if (PriorityGrant.m_RealTimePriorityLimit)
-			Limits += NStr::CStr::CFormat(" --rtprio=:{}") << PriorityGrant.m_RealTimePriorityLimit;
-
-		NStr::CStr StartParams;
-		if (!_Params.f_GetRunAsUser().f_IsEmpty())
-			StartParams += NStr::CStr::CFormat(" -RunAsUser {}") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetRunAsUser());
-		if (!_Params.f_GetRunAsGroup().f_IsEmpty())
-			StartParams += NStr::CStr::CFormat(" -RunAsGroup {}") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetRunAsGroup());
-
-		Script += "start()\n"
-			"{\n"
-			"	ebegin \"Starting $NAME\"\n"
-			"	cd \"$DAEMON_DIRECTORY\"\n"
-		;
-		Script += NStr::CStr::CFormat("	prlimit --pid $$ {} 2>/dev/null\n") << Limits;
-		if (PriorityGrant.m_StartNice)
-			Script += NStr::CStr::CFormat("	renice -n {} -p $$ >/dev/null\n") << PriorityGrant.m_StartNice;
-		Script += NStr::CStr::CFormat("	run_daemon -DoStart{} || is_running\n") << StartParams;
-		Script += "	eend $?\n"
-			"}\n\n"
-		;
-
-		Script += "stop()\n"
-			"{\n"
-			"	ebegin \"Stopping $NAME\"\n"
-			"	run_daemon -DoStop $STOPTIMEOUT || ! is_running\n"
-			"	eend $?\n"
-			"}\n\n"
-		;
-
-		Script += "status()\n"
-			"{\n"
-			"	if is_running; then\n"
-			"		einfo \"status: started\"\n"
-			"		return 0\n"
-			"	fi\n"
-			"	einfo \"status: stopped\"\n"
-			"	return 3\n"
-			"}\n"
-		;
+status()
+{
+	/bin/sh "$LAUNCHER" status
+}
+)-----";
 
 		return Script;
 	}
@@ -389,7 +307,7 @@ namespace NMib::NDaemon
 		{
 			if (NFile::CFile::fs_FileExists(ScriptFilePath, NFile::EFileAttrib_File))
 			{
-				if (!fp_IsScriptThisExecutable(_Params))
+				if (!fp_IsLauncherThisExecutable(_Params))
 					return EActionResult_Failure;
 
 				return fp_GetStatusAdded(DaemonName) ? EActionResult_Success : fp_AddToRunlevel(DaemonName);
@@ -420,6 +338,7 @@ namespace NMib::NDaemon
 			if (!NFile::CFile::fs_FileExists(ScriptFileDirectory, NFile::EFileAttrib_Directory))
 				NFile::CFile::fs_CreateDirectory(ScriptFileDirectory);
 
+			fp_WriteLauncher(_Params);
 			NFile::CFile::fs_WriteStringToFile(NStr::CStr(ScriptFilePath), Data, false);
 
 			NFile::EFileAttrib Attribs = NFile::CFile::fs_GetAttributes(ScriptFilePath);
@@ -485,6 +404,7 @@ namespace NMib::NDaemon
 		try
 		{
 			NFile::CFile::fs_DeleteFile(ScriptFilePath);
+			fp_DeleteLauncher(_Params);
 			NStr::CStr Error;
 			if (!_Params.f_RemoveDaemonModeFile(Error))
 				mp_pOwner->f_ReportError(NStr::CStr::CFormat("Failed to remove daemon mode file: {}") << Error);
@@ -506,17 +426,7 @@ namespace NMib::NDaemon
 
 	EActionResult COpenRC::f_Update(CDaemonParams const &_Params)
 	{
-		if (!fp_CheckParamsSupported(_Params))
-			return EActionResult_Failure;
-
-		bool bExists;
-		if (f_Exists(_Params, bExists) == EActionResult_Failure)
-			return EActionResult_Failure;
-
-		if (bExists && !fp_IsScriptThisExecutable(_Params))
-			return EActionResult_Failure;
-
-		return fp_UpdateMaxShutdownTime(_Params, fp_GetScriptPath(_Params), "STOPTIMEOUT=");
+		return fp_UpdateLauncher(_Params);
 	}
 
 	EActionResult COpenRC::f_Exists(CDaemonParams const &_Params, bool &_bExists) const

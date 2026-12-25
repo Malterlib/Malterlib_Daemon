@@ -56,7 +56,6 @@ namespace NMib::NDaemon
 		, mp_bDisableWriteDaemon(false)
 		, mp_bKeepRunning(false)
 		, mp_bDetachConsole(false)
-		, mp_bDaemonize(false)
 	{
 	}
 
@@ -332,12 +331,6 @@ namespace NMib::NDaemon
 				}
 			;
 
-			OptionHandlers["-daemonize"] = OptionHandlers["Daemonize"] = [&](CCommandLineVector &_Cmd)
-				{
-					mp_bDaemonize = true;
-				}
-			;
-
 			OptionHandlers["Custom"] = [&](CCommandLineVector &_Cmd)
 				{
 					if (mp_CustomAction.f_IsEmpty() && mp_Action == EDaemonAction_Custom)
@@ -545,16 +538,6 @@ namespace NMib::NDaemon
 	bool CDaemonParams::f_GetDetachConsole() const
 	{
 		return mp_bDetachConsole;
-	}
-
-	bool CDaemonParams::f_GetDaemonize() const
-	{
-		return mp_bDaemonize;
-	}
-
-	void CDaemonParams::f_SetDaemonize(bool _bDaemonize)
-	{
-		mp_bDaemonize = _bDaemonize;
 	}
 
 	EDaemonMode CDaemonParams::f_GetDaemonMode() const

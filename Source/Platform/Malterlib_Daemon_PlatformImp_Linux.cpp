@@ -48,9 +48,6 @@ namespace NMib::NDaemon
 		};
 
 		bool fp_CheckDaemonIntegration() const;
-		int fp_DoStart(NStr::CStr const &_PidFilePath);
-		int fp_DoStop(NStr::CStr const &_PidFilePath);
-		int fp_DoStatus(NStr::CStr const &_PidFilePath);
 		EActionResult fp_RunDaemon();
 		void fp_DaemonResume();
 		void fp_DaemonPause();
@@ -60,7 +57,6 @@ namespace NMib::NDaemon
 		static CDetails *msp_pThis;
 
 		NStorage::TCUniquePointer<CDaemonSystemInterface> mp_pDaemonIntegration;
-		bool mp_bDaemonize;
 
 		NAtomic::TCAtomic<uint32> mp_InterruptedReason;
 		NThread::CEventAutoReset mp_InterruptedEvent;
@@ -188,43 +184,6 @@ namespace NMib::NDaemon
 			return false;
 		}
 
-		// Create PID directory
-		NStr::CStr PIDDirectory = NStr::CStr::CFormat("/var/run/{}") << _Params.f_GetDaemonName();
-		try
-		{
-			if (!NFile::CFile::fs_FileExists(PIDDirectory, NFile::EFileAttrib_Directory))
-			{
-				try
-				{
-					NFile::CFile::fs_CreateDirectory(PIDDirectory);
-				}
-				catch (NFile::CExceptionFile const &_Exception)
-				{
-					mp_pOwner->f_ReportError(NStr::CStr::CFormat("Failed to create PID directory: {}") << _Exception.f_GetErrorStr());
-					if (NMib::NProcess::NPlatform::fg_Process_GetElevation() == NMib::NProcess::EProcessElevation_IsNotElevated)
-						mp_pOwner->f_ReportError("Perhaps you need to use sudo?");
-					return false;
-				}
-			}
-		}
-		catch (NFile::CExceptionFile const &_Exception)
-		{
-			mp_pOwner->f_ReportError(NStr::CStr::CFormat("Failed to check for existing PID directory: {}") << _Exception.f_GetErrorStr());
-			return false;
-		}
-
-		try
-		{
-			NFile::CFile::fs_SetOwnerAndGroupRecursive(PIDDirectory, UserName, GroupName, false);
-		}
-		catch (NFile::CExceptionFile const &_Exception)
-		{
-			mp_pOwner->f_ReportError(NStr::CStr::CFormat("Failed to set permissions on PID directory: {}") << _Exception.f_GetErrorStr());
-			if (NMib::NProcess::NPlatform::fg_Process_GetElevation() == NMib::NProcess::EProcessElevation_IsNotElevated)
-				mp_pOwner->f_ReportError("Perhaps you need to use sudo?");
-			return false;
-		}
-
 		try
 		{
 			NFile::CFile::fs_SetOwner(_Params.f_GetRootDirectory(), UserName);
@@ -329,53 +288,15 @@ namespace NMib::NDaemon
 
 	EActionResult CDaemon::CDetails::f_Run()
 	{
-		NFunction::TCFunction<EActionResult (EActionResult _Result)> fConvertResult = [](EActionResult _Result) -> EActionResult
-			{
-				return _Result;
-			}
-		;
-
-		if (mp_pOwner->mp_Params.f_GetDaemonize())
+		if (!mp_pOwner->mp_Params.f_GetRunAsUser().f_IsEmpty() || !mp_pOwner->mp_Params.f_GetRunAsGroup().f_IsEmpty())
 		{
-			if (mp_pOwner->mp_Params.f_IsKeySet("-DoStart") || mp_pOwner->mp_Params.f_IsKeySet("-DoStop") || mp_pOwner->mp_Params.f_IsKeySet("-DoStatus"))
-			{
-				fConvertResult = [](EActionResult _Result) -> EActionResult
-					{
-						if (_Result == EActionResult_Failure)
-							return (EActionResult)2;
-						if (_Result == 2)
-							return (EActionResult)1;
-						return _Result;
-					}
-				;
-			}
-
-			NStr::CStr PidFilePath = mp_pOwner->mp_Params.f_GetValueForKey("-Daemonize");
-
-			if (PidFilePath.f_IsEmpty())
-			{
-				mp_pOwner->f_ReportError("Pid file should be specified after the '-Daemonize' argument");
-				return fConvertResult(EActionResult_Failure);
-			}
-
-			if (mp_pOwner->mp_Params.f_IsKeySet("-DoStart"))
-			{
-				int Ret = fp_DoStart(PidFilePath);
-				if (Ret)
-					return (EActionResult)Ret;
-			}
-			else if (mp_pOwner->mp_Params.f_IsKeySet("-DoStop"))
-				return (EActionResult)fp_DoStop(PidFilePath);
-			else if (mp_pOwner->mp_Params.f_IsKeySet("-DoStatus"))
-				return (EActionResult)fp_DoStatus(PidFilePath);
-
 			NMib::NProcess::CProcessLaunchParams Params;
 			Params.m_Target = mp_pOwner->mp_Params.f_GetExecutablePath();
-			Params.m_Parameters = NStr::CStr::CFormat("-Service {} --OutputPID") << mp_pOwner->mp_Params.f_GetDaemonName();
+			Params.m_Parameters = NStr::CStr::CFormat("-Service {}") << mp_pOwner->mp_Params.f_GetDaemonName();
 
 			if (!mp_pOwner->mp_Params.f_GetRunAsUser().f_IsEmpty())
 			{
-				// As systemd does, give the daemon the groups of its user
+				// Service managers give a daemon the groups of its user
 				Params.m_RunAsUser = mp_pOwner->mp_Params.f_GetRunAsUser();
 				Params.m_bIncludeUserGroups = true;
 			}
@@ -390,15 +311,9 @@ namespace NMib::NDaemon
 			Params.m_bShowLaunched = false;
 			Params.m_bEnableStdRedirection = true;
 			Params.m_bSeparateStdErr = true;
-			Params.m_bStdOutPID = true;
 
-			NStr::CStr Error;
-			NThread::CEvent PIDReceivedEvent;
-			NStr::CStr QueuedStdOut;
-			uint32 ExitCode = 66;
-
-			bool bLaunchFailed = false;
-			bool bPIDReceived = false;
+			uint32 ExitCode = 1;
+			bool bExit = false;
 
 			Params.m_fOnStateChange = [&](NMib::NProcess::CProcessLaunchStateChangeVariant const &_State, fp64 _TimeSinceStart)
 				{
@@ -407,14 +322,15 @@ namespace NMib::NDaemon
 					case NMib::NProcess::EProcessLaunchState_Exited:
 						{
 							NMib::fg_Volatile(ExitCode) = _State.f_Get<NMib::NProcess::EProcessLaunchState_Exited>();
-							PIDReceivedEvent.f_SetSignaled();
+							bExit = true;
+							mp_InterruptedEvent.f_Signal();
 						}
 						break;
 					case NMib::NProcess::EProcessLaunchState_LaunchFailed:
 						{
-							bLaunchFailed = true;
-							Error += _State.f_Get<NMib::NProcess::EProcessLaunchState_LaunchFailed>();
-							PIDReceivedEvent.f_SetSignaled();
+							DMibConErrOut("Launch failed: {}{\n}", _State.f_Get<NMib::NProcess::EProcessLaunchState_LaunchFailed>());
+							bExit = true;
+							mp_InterruptedEvent.f_Signal();
 						}
 						break;
 					case NMib::NProcess::EProcessLaunchState_Launched:
@@ -428,188 +344,36 @@ namespace NMib::NDaemon
 			Params.m_fOnOutput = [&](NMib::NProcess::EProcessLaunchOutputType _OutputType, NMib::NStr::CStr const &_Output)
 				{
 					if (_OutputType == NMib::NProcess::EProcessLaunchOutputType_StdOut)
-					{
-						QueuedStdOut += _Output;
-
-						while (true)
-						{
-							aint iLine = QueuedStdOut.f_FindChar('\n');
-							if (iLine < 0)
-								return;
-
-							NStr::CStr Line = QueuedStdOut.f_Left(iLine);
-							QueuedStdOut = QueuedStdOut.f_Extract(iLine + 1);
-
-							if (Line.f_StartsWith("bdda0079-b6eb-41ac-88d0-01b50e8be939 "))
-							{
-								fg_GetStrSep(Line, " ");
-								fg_GetStrSep(Line, " ");
-								NStr::CStr LaunchError = Line.f_ReplaceChar('\r', '\n').f_Trim();
-								if (!LaunchError.f_IsEmpty())
-									Error += LaunchError;
-								bPIDReceived = true;
-								PIDReceivedEvent.f_SetSignaled();
-							}
-						}
-					}
+						DMibConOutRaw(_Output);
 					else
-						Error += _Output;
+						DMibConErrOutRaw(_Output);
 				}
 			;
 
-			NMib::NProcess::CProcessLaunch Launcher(Params, NMib::NProcess::EProcessLaunchCloseFlag_None);
+			NMib::NProcess::CProcessLaunch Launcher(Params, NMib::NProcess::EProcessLaunchCloseFlag_BlockOnExit);
 
-			if (PIDReceivedEvent.f_WaitTimeout(30.0f))
+			NPlatform::fg_SetSignalHandler(SIGTERM, fs_SigHandler);
+			NPlatform::fg_SetSignalHandler(SIGINT, fs_SigHandler);
+			NPlatform::fg_SetSignalHandler(SIGTSTP, fs_SigHandler);
+			NPlatform::fg_SetSignalHandler(SIGCONT, fs_SigHandler);
+
+			while (!bExit)
 			{
-				mp_pOwner->f_ReportError(NStr::CStr::CFormat("Timed out waiting for process to launch: {} {}") << Params.m_Target << Params.m_Parameters);
-				Launcher.f_Close(NMib::NProcess::EProcessLaunchCloseFlag_TerminateProcess);
-				return fConvertResult(EActionResult_Failure);
+				auto Interrupts = mp_InterruptedReason.f_Exchange(EDaemonInterrupt_None);
+				if (Interrupts & EDaemonInterrupt_Pause)
+					Launcher.f_Signal(SIGTSTP);
+				if (Interrupts & EDaemonInterrupt_Resume)
+					Launcher.f_Signal(SIGCONT);
+				if (Interrupts & EDaemonInterrupt_Exit)
+					Launcher.f_Signal(SIGTERM);
+				if (!bExit)
+					mp_InterruptedEvent.f_Wait();
 			}
 
-			if (bLaunchFailed)
-			{
-				mp_pOwner->f_ReportError(NStr::CStr::CFormat("Failed to launch process: {}") << Error);
-				Launcher.f_Close(NMib::NProcess::EProcessLaunchCloseFlag_TerminateProcess);
-				return fConvertResult(EActionResult_Failure);
-			}
-
-			if (!bPIDReceived)
-			{
-				if (!Error.f_IsEmpty())
-					mp_pOwner->f_ReportError(Error.f_Trim());
-				else
-					mp_pOwner->f_ReportError(NMib::NStr::fg_Format("Expected PID output not found. Exit code: {}", ExitCode));
-				return fConvertResult(EActionResult_Failure);
-			}
-
-			umint ProcessPID = Launcher.f_GetProcessID();
-
-			if (!ProcessPID)
-			{
-				mp_pOwner->f_ReportError(NStr::CStr::CFormat("Process did not output a pid: {} {}") << Params.m_Target << Params.m_Parameters);
-				Launcher.f_Close(NMib::NProcess::EProcessLaunchCloseFlag_TerminateProcess);
-				return fConvertResult(EActionResult_Failure);
-			}
-
-			DMibLog(Debug, "Forked into child process {}", ProcessPID);
-
-			if (PidFilePath != "?")
-			{
-				DMibLog(Debug, "Pid file path {}", PidFilePath);
-				if (!PidFilePath.f_IsEmpty() && PidFilePath.f_Left(1) != "-")
-				{
-					try
-					{
-						NStr::CStr PID = NStr::CStr::fs_ToStr(ProcessPID);
-						NFile::CFile::fs_CreateDirectory(NFile::CFile::fs_GetPath(PidFilePath));
-						NFile::CFile PidFile(PidFilePath, NFile::EFileOpen_Write);
-						PidFile.f_Write(PID, PID.f_GetLen());
-						PidFile.f_Close();
-					}
-					catch (NFile::CExceptionFile const &_Exception)
-					{
-						mp_pOwner->f_ReportError(NStr::CStr::CFormat("Failed to write pid file {}: {}") << PidFilePath << _Exception.f_GetErrorStr());
-						Launcher.f_StopProcess();
-						mp_pOwner->f_ReportInformation("Daemonize", "Waiting for process to shut down gracefully");
-						Launcher.f_Close(NMib::NProcess::EProcessLaunchCloseFlag_BlockOnExit);
-						return fConvertResult(EActionResult_Failure);
-					}
-				}
-			}
-
-			return fConvertResult(EActionResult_Success);
+			return (EActionResult)ExitCode;
 		}
-		else
-		{
-			{
-				if (!mp_pOwner->mp_Params.f_GetRunAsUser().f_IsEmpty() || !mp_pOwner->mp_Params.f_GetRunAsGroup().f_IsEmpty())
-				{
-					NMib::NProcess::CProcessLaunchParams Params;
-					Params.m_Target = mp_pOwner->mp_Params.f_GetExecutablePath();
-					Params.m_Parameters = NStr::CStr::CFormat("-Service {}") << mp_pOwner->mp_Params.f_GetDaemonName();
 
-					if (!mp_pOwner->mp_Params.f_GetRunAsUser().f_IsEmpty())
-					{
-						// As systemd does, give the daemon the groups of its user
-						Params.m_RunAsUser = mp_pOwner->mp_Params.f_GetRunAsUser();
-						Params.m_bIncludeUserGroups = true;
-					}
-					else
-						Params.m_bMakeEffectiveUserReal = true;
-
-					if (!mp_pOwner->mp_Params.f_GetRunAsGroup().f_IsEmpty())
-						Params.m_RunAsGroup = mp_pOwner->mp_Params.f_GetRunAsGroup();
-					else if (mp_pOwner->mp_Params.f_GetRunAsUser().f_IsEmpty())
-						Params.m_bMakeEffectiveGroupReal = true;
-
-					Params.m_bShowLaunched = false;
-					Params.m_bEnableStdRedirection = true;
-					Params.m_bSeparateStdErr = true;
-
-					uint32 ExitCode = 1;
-					bool bExit = false;
-
-					Params.m_fOnStateChange = [&](NMib::NProcess::CProcessLaunchStateChangeVariant const &_State, fp64 _TimeSinceStart)
-						{
-							switch (_State.f_GetTypeID())
-							{
-							case NMib::NProcess::EProcessLaunchState_Exited:
-								{
-									NMib::fg_Volatile(ExitCode) = _State.f_Get<NMib::NProcess::EProcessLaunchState_Exited>();
-									bExit = true;
-									mp_InterruptedEvent.f_Signal();
-								}
-								break;
-							case NMib::NProcess::EProcessLaunchState_LaunchFailed:
-								{
-									DMibConErrOut("Launch failed: {}{\n}", _State.f_Get<NMib::NProcess::EProcessLaunchState_LaunchFailed>());
-									bExit = true;
-									mp_InterruptedEvent.f_Signal();
-								}
-								break;
-							case NMib::NProcess::EProcessLaunchState_Launched:
-								{
-								}
-								break;
-							}
-						}
-					;
-
-					Params.m_fOnOutput = [&](NMib::NProcess::EProcessLaunchOutputType _OutputType, NMib::NStr::CStr const &_Output)
-						{
-							if (_OutputType == NMib::NProcess::EProcessLaunchOutputType_StdOut)
-								DMibConOutRaw(_Output);
-							else
-								DMibConErrOutRaw(_Output);
-						}
-					;
-
-					NMib::NProcess::CProcessLaunch Launcher(Params, NMib::NProcess::EProcessLaunchCloseFlag_BlockOnExit);
-
-					NPlatform::fg_SetSignalHandler(SIGTERM, fs_SigHandler);
-					NPlatform::fg_SetSignalHandler(SIGINT, fs_SigHandler);
-					NPlatform::fg_SetSignalHandler(SIGTSTP, fs_SigHandler);
-					NPlatform::fg_SetSignalHandler(SIGCONT, fs_SigHandler);
-
-					while (!bExit)
-					{
-						auto Interrupts = mp_InterruptedReason.f_Exchange(EDaemonInterrupt_None);
-						if (Interrupts & EDaemonInterrupt_Pause)
-							Launcher.f_Signal(SIGTSTP);
-						if (Interrupts & EDaemonInterrupt_Resume)
-							Launcher.f_Signal(SIGCONT);
-						if (Interrupts & EDaemonInterrupt_Exit)
-							Launcher.f_Signal(SIGTERM);
-						if (!bExit)
-							mp_InterruptedEvent.f_Wait();
-					}
-
-					return (EActionResult)ExitCode;
-				}
-			}
-
-			return fp_RunDaemon();
-		}
+		return fp_RunDaemon();
 	}
 
 	bool CDaemon::CDetails::fp_CheckDaemonIntegration() const
@@ -619,164 +383,6 @@ namespace NMib::NDaemon
 
 		mp_pOwner->f_ReportError("No supported daemon system detected.");
 		return false;
-	}
-
-	int CDaemon::CDetails::fp_DoStart(NStr::CStr const &_PidFilePath)
-	{
-		umint PidOfProcess = 0;
-		try
-		{
-			if (NFile::CFile::fs_FileExists(_PidFilePath))
-			{
-				NStr::CStr PidContents = NFile::CFile::fs_ReadStringFromFile(NStr::CStr(_PidFilePath));
-				PidOfProcess = PidContents.f_ToInt(umint(0));
-			}
-		}
-		catch (NFile::CExceptionFile const &_Exception)
-		{
-			mp_pOwner->f_ReportError(NStr::CStr::CFormat("Failed to read pid file {}: {}") << _PidFilePath << _Exception.f_GetErrorStr());
-			return 2;
-		}
-
-		if (PidOfProcess)
-		{
-			if (NMib::NProcess::NPlatform::fg_Process_IsRunning(PidOfProcess))
-				return 1; // Already running
-		}
-
-		return 0;
-	}
-
-	int CDaemon::CDetails::fp_DoStop(NStr::CStr const &_PidFilePath)
-	{
-		umint PidOfProcess = 0;
-		try
-		{
-			if (NFile::CFile::fs_FileExists(_PidFilePath))
-			{
-				NStr::CStr PidContents = NFile::CFile::fs_ReadStringFromFile(NStr::CStr(_PidFilePath));
-				PidOfProcess = PidContents.f_ToInt(umint(0));
-			}
-		}
-		catch (NFile::CExceptionFile const &_Exception)
-		{
-			mp_pOwner->f_ReportError(NStr::CStr::CFormat("Failed to read pid file {}: {}") << _PidFilePath << _Exception.f_GetErrorStr());
-			return 2;
-		}
-
-		auto fDeletePidFile = [&]
-			{
-				try
-				{
-					if (NFile::CFile::fs_FileExists(_PidFilePath))
-						NFile::CFile::fs_DeleteFile(_PidFilePath);
-				}
-				catch (NFile::CExceptionFile const &)
-				{
-				}
-			}
-		;
-
-		if (PidOfProcess)
-		{
-			if (!NMib::NProcess::NPlatform::fg_Process_IsRunning(PidOfProcess))
-			{
-				fDeletePidFile();
-				return 1; // Already stopped
-			}
-		}
-		else
-			return 1; // Already stopped
-
-		fp64 Timeout = mp_pOwner->mp_Params.f_GetValueForKey("-DoStop").f_ToFloat(fp64(1200.0));
-
-		NTime::CStopwatch Stopwatch;
-		Stopwatch.f_Start();
-		if (kill(PidOfProcess, SIGTERM))
-		{
-			int ErrNo = errno;
-			if (!NMib::NProcess::NPlatform::fg_Process_IsRunning(PidOfProcess))
-			{
-				fDeletePidFile();
-				return 0;
-			}
-			mp_pOwner->f_ReportError(NMib::NPlatform::fg_FormatErrno(NMib::NStr::CStr::CFormat("kill({}, SIGTERM) when stopping daemon") << PidOfProcess, ErrNo));
-			return 2;
-		}
-
-		bool bTriedKill = false;
-		while (true)
-		{
-			if (Stopwatch.f_GetTime() > Timeout && !bTriedKill)
-			{
-				bTriedKill = true;
-				if (kill(PidOfProcess, SIGKILL))
-				{
-					int ErrNo = errno;
-					if (!NMib::NProcess::NPlatform::fg_Process_IsRunning(PidOfProcess))
-					{
-						fDeletePidFile();
-						return 0;
-					}
-					mp_pOwner->f_ReportError(NMib::NPlatform::fg_FormatErrno(NMib::NStr::CStr::CFormat("kill({}, SIGTERM) when stopping daemon") << PidOfProcess, ErrNo));
-					return 2;
-				}
-			}
-			if (!NMib::NProcess::NPlatform::fg_Process_IsRunning(PidOfProcess))
-			{
-				fDeletePidFile();
-				return 0;
-			}
-			NSys::fg_Thread_Sleep(0.1);
-		}
-
-		return 2;
-	}
-
-	int CDaemon::CDetails::fp_DoStatus(NStr::CStr const &_PidFilePath)
-	{
-		umint PidOfProcess = 0;
-		try
-		{
-			if (NFile::CFile::fs_FileExists(_PidFilePath))
-			{
-				NStr::CStr PidContents = NFile::CFile::fs_ReadStringFromFile(NStr::CStr(_PidFilePath));
-				PidOfProcess = PidContents.f_ToInt(umint(0));
-			}
-		}
-		catch (NFile::CExceptionFile const &_Exception)
-		{
-			mp_pOwner->f_ReportError(NStr::CStr::CFormat("Failed to read pid file {}: {}") << _PidFilePath << _Exception.f_GetErrorStr());
-			return 4;
-		}
-
-		if (PidOfProcess)
-		{
-			if (NMib::NProcess::NPlatform::fg_Process_IsRunning(PidOfProcess))
-			{
-				mp_pOwner->f_ReportInformation("Daemon Status", NStr::CStr::CFormat("{} ({}) is running...") << mp_pOwner->mp_Params.f_GetExecutablePath() << PidOfProcess);
-				return 0;
-			}
-			mp_pOwner->f_ReportInformation("Daemon Status", NStr::CStr::CFormat("{} is stopped (pid file still exists)") << mp_pOwner->mp_Params.f_GetExecutablePath());
-			return 1;
-		}
-
-		mp_pOwner->f_ReportInformation("Daemon Status", NStr::CStr::CFormat("{} is stopped") << mp_pOwner->mp_Params.f_GetExecutablePath());
-
-		return 3;
-
-		return 0;
-#if 0
-		0	program is running or service is OK
-		1	program is dead and / var/run pid file exists
-		2	program is dead and / var/lock lock file exists
-		3	program is not running
-		4	program or service status is unknown
-		5 - 99	reserved for future LSB use
-		100 - 149	reserved for distribution use
-		150 - 199	reserved for application use
-		200 - 254	reserved
-#endif
 	}
 
 	EActionResult CDaemon::CDetails::fp_RunDaemon()

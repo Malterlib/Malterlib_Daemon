@@ -14,6 +14,58 @@
 
 namespace NMib::NDaemon
 {
+	static constexpr ch8 const *gc_pInitScript = R"-----(
+# Load the VERBOSE setting and other rcS variables
+[ -x "/lib/init/vars.sh" ] && . /lib/init/vars.sh
+
+# Define LSB log_* functions.
+if [ -x "/lib/lsb/init-functions" ]; then
+	. /lib/lsb/init-functions
+else
+	log_success_msg()
+	{
+		echo "$@"
+	}
+	log_failure_msg()
+	{
+		echo "$@"
+	}
+fi
+
+run()
+{
+	/bin/sh "$LAUNCHER" "$1"
+	ExitCode=$?
+
+	if [ $ExitCode = 0 ]; then
+		[ "$VERBOSE" = no ] || log_success_msg "$DESC $2"
+	else
+		[ "$VERBOSE" = no ] || log_failure_msg "$DESC failed to $1"
+		exit $ExitCode
+	fi
+}
+
+case "$1" in
+	start)
+		run start started
+		;;
+	stop)
+		run stop stopped
+		;;
+	restart|force-reload)
+		run stop stopped
+		run start started
+		;;
+	status)
+		/bin/sh "$LAUNCHER" status
+		;;
+	*)
+		echo "Usage: $SCRIPTNAME {start|stop|status|restart|force-reload}" >&2
+		exit 3
+		;;
+esac
+)-----";
+
 	static NStr::CStr fsg_GetScriptFilename(CDaemonParams const &_Params)
 	{
 		return _Params.f_GetDaemonName();
@@ -30,58 +82,13 @@ namespace NMib::NDaemon
 		return NStr::CStr::CFormat("{}/{}") << ScriptFileDirectory << fsg_GetScriptFilename(_Params);
 	}
 
-	bool CScript::fp_IsScriptThisExecutable(CDaemonParams const &_Params) const
-	{
-		NStr::CStr ScriptFilePath = fp_GetScriptPath(_Params);
-		NStr::CStr Contents;
-
-		try
-		{
-			Contents = NFile::CFile::fs_ReadStringFromFile(NStr::CStr(ScriptFilePath), true);
-		}
-		catch (NFile::CExceptionFile const &_Exception)
-		{
-			mp_pOwner->f_ReportError(NStr::CStr::CFormat("Failed to read existing file: {}") << _Exception.f_GetErrorStr());
-			return false;
-		}
-
-		while (!Contents.f_IsEmpty())
-		{
-			aint NewLinePos = Contents.f_Find("\n");
-			if (NewLinePos == -1)
-				break;
-
-			NStr::CStr Line = Contents.f_Left(NewLinePos);
-			Contents = Contents.f_Delete(0, NewLinePos + 1);
-
-			NStr::CStr Value;
-			aint nParsed;
-
-			(NStr::CStr::CParse("DAEMON={}") >> Value).f_Parse(Line, nParsed);
-			if (nParsed == 1)
-			{
-				NStr::CStr ExpectedExec = NMib::NStr::fg_StrEscapeBashDoubleQuotes(_Params.f_GetExecutablePath());
-				if (ExpectedExec.f_CmpNoCase(Value) == 0)
-					return true;
-				else
-				{
-					mp_pOwner->f_ReportError(NStr::CStr::CFormat("Daemon name is already in use: {} and '{}' != '{}'") << ScriptFilePath << Value << ExpectedExec);
-					return false;
-				}
-			}
-		}
-
-		mp_pOwner->f_ReportError(NStr::CStr::CFormat("Unable to find executable in {}") << ScriptFilePath);
-		return false;
-	}
-
 	bool CScript::fs_IsSupported()
 	{
 		return (NFile::CFile::fs_FileExists(NStr::CStr(DInitD)) || NFile::CFile::fs_FileExists(NStr::CStr(DRcD)));
 	}
 
 	CScript::CScript(CDaemon *_pOwner)
-		: CDaemonSystemInterfaceShared(_pOwner, ESupportedFeature_None)
+		: CDaemonSystemInterfaceLauncher(_pOwner)
 		, mp_ScriptRegistrationMethod(EScriptRegistrationMethod_None)
 	{
 		try
@@ -140,9 +147,7 @@ namespace NMib::NDaemon
 			NStr::CStr Error;
 			uint32 ExitCode = 0;
 
-			NMib::NProcess::CProcessLaunch::fs_LaunchBlock(ScriptFilePath, "status", Result, Error, ExitCode);
-
-			if (!ExitCode)
+			if (NMib::NProcess::CProcessLaunch::fs_LaunchBlock(ScriptFilePath, "status", Result, Error, ExitCode) && !ExitCode)
 			{
 				mp_pOwner->f_ReportInformation("Start daemon", "Daemon already running");
 				return EActionResult_Success;
@@ -231,169 +236,29 @@ namespace NMib::NDaemon
 	{
 		NStr::CStr Script;
 
-		Script += "#!/bin/bash\n#\n";
+		Script += "#!/bin/sh\n#\n";
+
+		// Debian takes the runlevels from this header, and starts the daemon in none of them without it
+		Script += "### BEGIN INIT INFO\n";
+		Script += NStr::CStr::CFormat("# Provides:          {}\n") << _Params.f_GetDaemonName();
+		Script += "# Required-Start:    $remote_fs $network\n"
+			"# Required-Stop:     $remote_fs $network\n"
+			"# Default-Start:     2 3 4 5\n"
+			"# Default-Stop:      0 1 6\n"
+		;
+		Script += NStr::CStr::CFormat("# Short-Description: {}\n") << _Params.f_GetDaemonDisplayName();
+		Script += "### END INIT INFO\n#\n";
 
 		Script += "# chkconfig: " DMibStringize(DInitRunLevels) " " DMibStringize(DInitStartPrio) " " DMibStringize(DInitStopPrio) "\n";
 		Script += NStr::CStr::CFormat("# description: {}\n") << _Params.f_GetDaemonDescription();
 
 		Script += "# Author: " DMibStringize(DProductContact) "\n\n";
 
-		NStr::CStr PidFilePath = NStr::CStr::CFormat("/var/run/{0}/{0}.pid") << _Params.f_GetDaemonName();
-
-		NStr::CStr DaemonizeUserParams;
-
-		if (!_Params.f_GetRunAsUser().f_IsEmpty())
-		{
-			NStr::fg_AddStrSep(DaemonizeUserParams, "'-RunAsUser'", " ");
-			NStr::fg_AddStrSep(DaemonizeUserParams, NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetRunAsUser()), " ");
-		}
-		if (!_Params.f_GetRunAsGroup().f_IsEmpty())
-		{
-			NStr::fg_AddStrSep(DaemonizeUserParams, "'-RunAsGroup'", " ");
-			NStr::fg_AddStrSep(DaemonizeUserParams, NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetRunAsGroup()), " ");
-		}
-
-		// An empty array adds no argument, an empty string would add an empty one
-		DaemonizeUserParams = "( " + DaemonizeUserParams + " )";
-
 		Script += "PATH=/sbin:/usr/sbin:/bin:/usr/bin\n";
 		Script += NStr::CStr::CFormat("DESC={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetDaemonDisplayName());
-		Script += NStr::CStr::CFormat("DAEMON={}\n") << NMib::NStr::fg_StrEscapeBashDoubleQuotes(_Params.f_GetExecutablePath());
-		Script += NStr::CStr::CFormat("NAME={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetDaemonName());
-		Script
-			+= NStr::CStr::CFormat("DAEMON_ARGS=( '-Service' {} '-Daemonize' {} )\n")
-			<< NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetDaemonName())
-			<< NMib::NStr::fg_StrEscapeBashSingleQuotes(PidFilePath)
-		;
-		Script += NStr::CStr::CFormat("DAEMON_USER_ARGS={}\n") << DaemonizeUserParams;
 		Script += NStr::CStr::CFormat("SCRIPTNAME={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(fp_GetScriptPath(_Params));
-		Script += NStr::CStr::CFormat("PIDFILE={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(PidFilePath);
-		Script += NStr::CStr::CFormat("PIDDIRECTORY={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(NFile::CFile::fs_GetPath(PidFilePath));
-		Script += NStr::CStr::CFormat("STOPTIMEOUT={}\n") << _Params.f_GetMaxShutdownSeconds();
-		Script += NStr::CStr::CFormat("DAEMON_USER={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetRunAsUser());
-		Script += NStr::CStr::CFormat("DAEMON_GROUP={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetRunAsGroup());
-
-		Script += "\n";
-
-		Script += "# Exit if the package is not installed\n"
-			"[ -x \"$DAEMON\" ] || exit 0\n\n"
-		;
-
-		Script += "# Load the VERBOSE setting and other rcS variables\n"
-			"[ -x \"/lib/init/vars.sh\" ] && . /lib/init/vars.sh\n\n"
-		;
-
-		Script += "# Define LSB log_* functions.\n"
-			"if [ -x \"/lib/lsb/init-functions\" ] ; then\n"
-			"	. /lib/lsb/init-functions\n"
-			"else\n"
-			"	log_success_msg()\n"
-			"	{\n"
-			"		echo \"$@\"\n"
-			"	}\n"
-			"	log_failure_msg()\n"
-			"	{\n"
-			"		echo \"$@\"\n"
-			"	}\n"
-			"fi\n"
-			"\n"
-		;
-		/*
-		# Return
-		#   0 if daemon has been started
-		#   1 if daemon was already running
-		#   2 if daemon could not be started
-		*/
-		Script += "do_start()\n"
-			"\{\n"
-			// io_uring rings are charged against RLIMIT_MEMLOCK, whose default ceiling of a few megabytes
-			// makes the io loops fall back to epoll. Only the hard limit is lifted, as the process raises its
-			// own soft limit to the hard limit at startup
-			"	ulimit -H -l unlimited 2>/dev/null\n"
-		;
-
-		auto PriorityGrant = NSys::fg_Process_GetLinuxPriorityGrant(_Params.f_GetExecutionPriority());
-		Script += NStr::CStr::CFormat("	ulimit -H -e {} 2>/dev/null\n") << PriorityGrant.m_NiceLimit;
-		if (PriorityGrant.m_RealTimePriorityLimit)
-			Script += NStr::CStr::CFormat("	ulimit -H -r {} 2>/dev/null\n") << PriorityGrant.m_RealTimePriorityLimit;
-
-		Script += "	";
-		if (PriorityGrant.m_StartNice)
-			Script += NStr::CStr::CFormat("nice -n {} ") << PriorityGrant.m_StartNice;
-
-		Script += "\"$DAEMON\" \"${DAEMON_ARGS[@]:0}\" -DoStart \"${DAEMON_USER_ARGS[@]:0}\"\n"
-			"	return $?\n"
-			"}\n\n"
-		;
-
-		Script += "do_status()\n"
-			"\{\n"
-			"	\"$DAEMON\" \"${DAEMON_ARGS[@]:0}\" -DoStatus\n"
-			"	return $?\n"
-			"}\n\n"
-		;
-
-		/*
-		# Return
-		#   0 if daemon has been stopped
-		#	1 if daemon was already stopped
-		#   2 if daemon could not be stopped
-		#   other if a failure occurred
-		*/
-		Script += "do_stop()\n"
-			"{\n"
-			"	\"$DAEMON\" \"${DAEMON_ARGS[@]:0}\" -DoStop $STOPTIMEOUT\n"
-			"}\n\n"
-		;
-
-		Script += "case \"$1\" in\n"
-			"	start)\n"
-			"		[ \"$VERBOSE\" != no ] && echo \"Starting $DESC\"\n"
-			"		do_start\n"
-			"		case \"$?\" in\n"
-			"			0) [ \"$VERBOSE\" != no ] && log_success_msg \"$DESC started\" ;;\n"
-			"			1) [ \"$VERBOSE\" != no ] && log_success_msg \"$DESC already running\" ;;\n"
-			"			2) [ \"$VERBOSE\" != no ] && log_failure_msg \"$DESC failed to start\" && exit 1 || exit 1 ;;\n"
-			"		esac\n"
-			"		;;\n"
-			"	stop)\n"
-			"		[ \"$VERBOSE\" != no ] && echo \"Stopping $DESC\"\n"
-			"		do_stop\n"
-			"		case \"$?\" in\n"
-			"			0) [ \"$VERBOSE\" != no ] && log_success_msg \"$DESC stopped\" ;;\n"
-			"			1) [ \"$VERBOSE\" != no ] && log_success_msg \"$DESC already stopped\" ;;\n"
-			"			2) [ \"$VERBOSE\" != no ] && log_failure_msg \"$DESC failed to stop\" && exit 1 || exit 1 ;;\n"
-			"		esac\n"
-			"		;;\n"
-			"	status)\n"
-			"		do_status && exit 0 || exit $?\n"
-			"		;;\n"
-			"	restart|force-reload)\n"
-			"		[ \"$VERBOSE\" != no ] && echo \"Restarting $DESC\"\n"
-			"		do_stop\n"
-			"		case \"$?\" in\n"
-			"			0|1)\n"
-			"				do_start\n"
-			"				case \"$?\" in\n"
-			"					0) log_success_msg \"$DESC restarted\";;\n"
-			"					1) log_failure_msg \"$DESC failed to restart. Old process still running\"; exit 1 ;; # Old process is still running\n"
-			"					*) log_failure_msg \"$DESC failed to start after stop. \"; exit 1 ;; # Failed to start\n"
-			"				esac\n"
-			"				;;\n"
-			"			*)\n"
-			"				# Failed to stop\n"
-			"				log_failure_msg \"$DESC failed to stop\"\n"
-			"				exit 1\n"
-			"				;;\n"
-			"		esac\n"
-			"		;; \n"
-			"	*)\n"
-			"		echo \"Usage: $SCRIPTNAME {start|stop|status|restart|force-reload}\" >&2\n"
-			"		exit 3\n"
-			"		;;\n"
-			"esac\n\n"
-			":\n"
-		;
+		Script += NStr::CStr::CFormat("LAUNCHER={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(fsp_GetLauncherPath(_Params));
+		Script += gc_pInitScript;
 
 		return Script;
 	}
@@ -487,10 +352,10 @@ namespace NMib::NDaemon
 		{
 			if (NFile::CFile::fs_FileExists(ScriptFilePath, NFile::EFileAttrib_File))
 			{
-				if (fp_IsScriptThisExecutable(_Params))
-					return EActionResult_Success;
-				else
+				if (!fp_IsLauncherThisExecutable(_Params))
 					return EActionResult_Failure;
+
+				return fp_AddToRunlevels(_Params);
 			}
 		}
 
@@ -518,6 +383,7 @@ namespace NMib::NDaemon
 			if (!NFile::CFile::fs_FileExists(ScriptFileDirectory, NFile::EFileAttrib_Directory))
 				NFile::CFile::fs_CreateDirectory(ScriptFileDirectory);
 
+			fp_WriteLauncher(_Params);
 			NFile::CFile::fs_WriteStringToFile(NStr::CStr(ScriptFilePath), Data, false);
 
 			NFile::EFileAttrib Attribs = NFile::CFile::fs_GetAttributes(ScriptFilePath);
@@ -573,6 +439,7 @@ namespace NMib::NDaemon
 		try
 		{
 			NFile::CFile::fs_DeleteFile(ScriptFilePath);
+			fp_DeleteLauncher(_Params);
 			NStr::CStr Error;
 			if (!_Params.f_RemoveDaemonModeFile(Error))
 				mp_pOwner->f_ReportError(NStr::CStr::CFormat("Failed to remove daemon mode file: {}") << Error);
@@ -595,17 +462,7 @@ namespace NMib::NDaemon
 
 	EActionResult CScript::f_Update(CDaemonParams const &_Params)
 	{
-		if (!fp_CheckParamsSupported(_Params))
-			return EActionResult_Failure;
-
-		bool bExists;
-		if (f_Exists(_Params, bExists) == EActionResult_Failure)
-			return EActionResult_Failure;
-
-		if (bExists && !fp_IsScriptThisExecutable(_Params))
-			return EActionResult_Failure;
-
-		return fp_UpdateMaxShutdownTime(_Params, fp_GetScriptPath(_Params), "STOPTIMEOUT=");
+		return fp_UpdateLauncher(_Params);
 	}
 
 	EActionResult CScript::f_Exists(CDaemonParams const &_Params, bool &_bExists) const

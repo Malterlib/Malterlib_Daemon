@@ -100,8 +100,6 @@ namespace NMib::NDaemon
 		bool f_GetDisableWriteDaemon() const;
 		void f_SetDisableWriteDaemon(bool _bDisable);
 		bool f_GetKeepRunning() const;
-		bool f_GetDaemonize() const;
-		void f_SetDaemonize(bool _bDaemonize);
 
 		void f_SetDetachConsole(bool _bValue);
 		bool f_GetDetachConsole() const;
@@ -221,7 +219,6 @@ namespace NMib::NDaemon
 		bool mp_bDisableWriteDaemon;
 		bool mp_bKeepRunning;
 		bool mp_bDetachConsole;
-		bool mp_bDaemonize;
 		bool mp_bAlwaysRunStatusApp = false;
 		bool mp_bCanPause = true;
 		bool mp_bRequiresGraphicalSessionInUserMode = true;

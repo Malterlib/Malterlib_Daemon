@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
 #include <Mib/Daemon/Daemon>
-#include "Malterlib_Daemon_PlatformImp_Linux_Shared.h"
+#include "Malterlib_Daemon_PlatformImp_Linux_Launcher.h"
 
 namespace NMib::NDaemon
 {
 	struct CDaemon;
 
-	struct CScript : public CDaemonSystemInterfaceShared
+	struct CScript : public CDaemonSystemInterfaceLauncher
 	{
 		CScript(CDaemon *_pOwner);
 		~CScript();
@@ -37,7 +37,6 @@ namespace NMib::NDaemon
 
 		NStr::CStr fp_GetScriptDirectory(EDaemonMode _Mode) const;
 		NStr::CStr fp_GetScriptPath(CDaemonParams const &_Params) const;
-		bool fp_IsScriptThisExecutable(CDaemonParams const &_Params) const;
 		NStr::CStr fp_CreateScriptFromParams(CDaemonParams const &_Params) const;
 		EActionResult fp_AddToRunlevels(CDaemonParams const &_Params) const;
 		EActionResult fp_RemoveFromRunlevels(CDaemonParams const &_Params) const;
