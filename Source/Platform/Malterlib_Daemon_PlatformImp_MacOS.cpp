@@ -417,10 +417,29 @@ namespace NMib::NDaemon
 			NStr::CStr Command = NProcess::CProcessLaunchParams::fs_GetParams({"list", fs_GetFullDaemonName(mp_pOwner->mp_Params)});
 			fs_SystemCall("/bin/launchctl", Command, &ListResult, &ListError);
 
-			if (ListResult.f_Find("PID") != -1)
+			// The label and the arguments of the daemon can contain PID too
+			uint32 Pid = 0;
+			for (auto &Line : ListResult.f_SplitLine<true>())
 			{
-				// The daemon is already loaded
+				auto TrimmedLine = Line.f_Trim();
+				(NStr::CStr::CParse("\"PID\" = {};") >> Pid).f_Parse(TrimmedLine);
+			}
+
+			if (Pid)
+			{
+				// The daemon is already running
 				return EActionResult_Success;
+			}
+
+			if (ListResult.f_Find(NStr::CStr(NStr::CStr::CFormat("\"Label\" = \"{}\";") << fs_GetFullDaemonName(mp_pOwner->mp_Params))) != -1)
+			{
+				// launchd keeps a daemon that exited loaded and waits before it starts it again. Loading it again fails.
+				Command = NProcess::CProcessLaunchParams::fs_GetParams({"start", fs_GetFullDaemonName(mp_pOwner->mp_Params)});
+				if (fs_SystemCall("/bin/launchctl", Command, &Result, &Error) == 0)
+					return EActionResult_Success;
+
+				f_ReportError(NStr::CStr::CFormat("Failed to start the loaded daemon: {}") << Error.f_Trim());
+				return EActionResult_Failure;
 			}
 		}
 
