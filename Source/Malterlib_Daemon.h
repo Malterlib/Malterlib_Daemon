@@ -101,6 +101,7 @@ namespace NMib::NDaemon
 		void f_SetDisableWriteDaemon(bool _bDisable);
 		bool f_GetKeepRunning() const;
 		bool f_GetDaemonize() const;
+		void f_SetDaemonize(bool _bDaemonize);
 
 		void f_SetDetachConsole(bool _bValue);
 		bool f_GetDetachConsole() const;

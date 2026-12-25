@@ -552,6 +552,11 @@ namespace NMib::NDaemon
 		return mp_bDaemonize;
 	}
 
+	void CDaemonParams::f_SetDaemonize(bool _bDaemonize)
+	{
+		mp_bDaemonize = _bDaemonize;
+	}
+
 	EDaemonMode CDaemonParams::f_GetDaemonMode() const
 	{
 		return mp_DaemonMode;

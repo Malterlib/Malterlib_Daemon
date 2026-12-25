@@ -252,8 +252,9 @@ namespace NMib::NDaemon
 			NStr::fg_AddStrSep(DaemonizeUserParams, "'-RunAsGroup'", " ");
 			NStr::fg_AddStrSep(DaemonizeUserParams, NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetRunAsGroup()), " ");
 		}
-		if (!DaemonizeUserParams.f_IsEmpty())
-			DaemonizeUserParams = "( " + DaemonizeUserParams + " )";
+
+		// An empty array adds no argument, an empty string would add an empty one
+		DaemonizeUserParams = "( " + DaemonizeUserParams + " )";
 
 		Script += "PATH=/sbin:/usr/sbin:/bin:/usr/bin\n";
 		Script += NStr::CStr::CFormat("DESC={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetDaemonDisplayName());
@@ -375,13 +376,14 @@ namespace NMib::NDaemon
 			"				do_start\n"
 			"				case \"$?\" in\n"
 			"					0) log_success_msg \"$DESC restarted\";;\n"
-			"					1) log_failure_msg \"$DESC failed to restart. Old process still running\";; # Old process is still running\n"
-			"					*) log_failure_msg \"$DESC failed to start after stop. \";; # Failed to start\n"
+			"					1) log_failure_msg \"$DESC failed to restart. Old process still running\"; exit 1 ;; # Old process is still running\n"
+			"					*) log_failure_msg \"$DESC failed to start after stop. \"; exit 1 ;; # Failed to start\n"
 			"				esac\n"
 			"				;;\n"
 			"			*)\n"
 			"				# Failed to stop\n"
 			"				log_failure_msg \"$DESC failed to stop\"\n"
+			"				exit 1\n"
 			"				;;\n"
 			"		esac\n"
 			"		;; \n"
