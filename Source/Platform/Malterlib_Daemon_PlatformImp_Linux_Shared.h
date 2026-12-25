@@ -21,6 +21,7 @@ namespace NMib::NDaemon
 		CDaemonSystemInterfaceShared(CDaemon *_pOwner, ESupportedFeature _SupportedFeatures);
 
 		bool fp_CheckParamsSupported(CDaemonParams const &_Params) const;
+		EActionResult fp_UpdateMaxShutdownTime(CDaemonParams const &_Params, NStr::CStr const &_DefinitionPath, NStr::CStr const &_LinePrefix) const;
 
 		CDaemon *mp_pOwner;
 		ESupportedFeature mp_SupportedFeatures = ESupportedFeature_None;

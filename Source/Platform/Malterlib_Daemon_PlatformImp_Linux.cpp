@@ -35,6 +35,7 @@ namespace NMib::NDaemon
 		EActionResult f_Exists(bool &_bExists) const;
 		EActionResult f_Add(bool _bCheckForExisting);
 		EActionResult f_Remove();
+		EActionResult f_Update();
 		static void fs_SigHandler(int const _Signal);
 		EActionResult f_Run();
 
@@ -296,6 +297,14 @@ namespace NMib::NDaemon
 			return EActionResult_Failure;
 
 		return mp_pDaemonIntegration->f_Remove(mp_pOwner->mp_Params);
+	}
+
+	EActionResult CDaemon::CDetails::f_Update()
+	{
+		if (!fp_CheckDaemonIntegration())
+			return EActionResult_Failure;
+
+		return mp_pDaemonIntegration->f_Update(mp_pOwner->mp_Params);
 	}
 
 	void CDaemon::CDetails::fs_SigHandler(int const _Signal)
@@ -1015,6 +1024,14 @@ namespace NMib::NDaemon
 	EActionResult CDaemon::f_Remove()
 	{
 		return mp_pDetails->f_Remove();
+	}
+
+	// Change the max shutdown time of the installed daemon to the one in the parameters and leave the daemon running.
+	// systemd uses it at once, or for a daemon for all users when the user logs in again. The init scripts use it at the next stop, and
+	// Upstart when the daemon has been stopped and started again.
+	EActionResult CDaemon::f_Update()
+	{
+		return mp_pDetails->f_Update();
 	}
 
 	EActionResult CDaemon::f_Run()

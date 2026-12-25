@@ -42,7 +42,7 @@ namespace
 			)
 		;
 
-		void f_CheckDaemonIsRunning();
+		NMib::NStr::CStr f_CheckDaemonIsRunning();
 		void f_CheckDaemonIsNotRunning();
 		void f_LaunchDaemon(NMib::NStr::CStr const &_ExtraParams, bool _bElevated, bool _bElevatedRun, bool _bShouldFail);
 		void f_TestLocalUserDaemon(bool _bUnsupported);
@@ -319,8 +319,10 @@ namespace
 		}
 	}
 
-	void CDaemon_Tests::f_CheckDaemonIsRunning()
+	// Returns what the daemon wrote when it started, which is different for each start
+	NMib::NStr::CStr CDaemon_Tests::f_CheckDaemonIsRunning()
 	{
+		NMib::NStr::CStr Started;
 		NMib::NStr::CStr DaemonDir = f_GetDaemonDir();
 		NMib::NStr::CStr File = DaemonDir + "/Running";
 
@@ -374,7 +376,9 @@ namespace
 
 		if (bExists)
 		{
-			auto Output = NMib::NFile::CFile::fs_ReadStringFromFile(File, true);
+			Started = NMib::NFile::CFile::fs_ReadStringFromFile(File, true);
+
+			auto Output = Started;
 			if (!Output.f_IsEmpty() && Output != "\n")
 			{
 				NMib::NStr::CStr User = NMib::NStr::fg_GetStrLineSep(Output);
@@ -420,6 +424,8 @@ namespace
 				DMibTest(DMibExpr(ProgramDir) == DMibExpr(DaemonDir));
 			}
 		}
+
+		return Started;
 	}
 
 	void CDaemon_Tests::f_CheckDaemonIsNotRunning()
@@ -463,11 +469,50 @@ namespace
 				DMibTestPath("DaemonExistsAfterAdd");
 				f_LaunchDaemonProcess(NMib::NStr::CStr::CFormat("-Exists {} {}") << m_DaemonName << _ExtraParams, _bElevatedRun, 0, true, false, true, _bShouldFail);
 			}
+			NMib::NStr::CStr Started;
 			{
 				DMibTestPath("Start");
 				f_LaunchDaemonProcess(NMib::NStr::CStr::CFormat("-StartService {} {}") << DaemonName << _ExtraParams, _bElevatedRun, 0, true, false, false, _bShouldFail);
 				if (!_bShouldFail)
-					f_CheckDaemonIsRunning();
+					Started = f_CheckDaemonIsRunning();
+			}
+			{
+				DMibTestPath("UpdateWhileRunning");
+				uint32 ExpectedExitCode = 0;
+#ifdef DPlatformFamily_Windows
+				if (m_bUserDaemon)
+					ExpectedExitCode = 1; // Windows has no max shutdown time for user daemons
+#endif
+				f_LaunchDaemonProcess
+					(
+						NMib::NStr::CStr::CFormat("-UpdateService {} --max-shutdown-time 45 {}") << DaemonName << _ExtraParams
+						, _bElevated
+						, ExpectedExitCode
+						, true
+						, false
+						, false
+						, _bShouldFail
+					)
+				;
+				if (!_bShouldFail)
+				{
+					NMib::NStr::CStr StillStarted = f_CheckDaemonIsRunning();
+					DMibExpect(StillStarted, ==, Started);
+				}
+			}
+			{
+				DMibTestPath("UpdateWithoutTime");
+				f_LaunchDaemonProcess
+					(
+						NMib::NStr::CStr::CFormat("-UpdateService {} --max-shutdown-time 45 --max-shutdown-time 2m {}") << DaemonName << _ExtraParams
+						, _bElevated
+						, 1
+						, true
+						, false
+						, false
+						, _bShouldFail
+					)
+				;
 			}
 			{
 				DMibTestPath("Stop");
@@ -477,6 +522,20 @@ namespace
 			{
 				DMibTestPath("Remove");
 				f_LaunchDaemonProcess(NMib::NStr::CStr::CFormat("-RemoveService {} {}") << DaemonName << _ExtraParams, _bElevated, 0, true, false, false, _bShouldFail);
+			}
+			{
+				DMibTestPath("UpdateAfterRemove");
+				f_LaunchDaemonProcess
+					(
+						NMib::NStr::CStr::CFormat("-UpdateService {} --max-shutdown-time 45 {}") << DaemonName << _ExtraParams
+						, _bElevated
+						, 1
+						, true
+						, false
+						, false
+						, _bShouldFail
+					)
+				;
 			}
 			{
 				DMibTestPath("DaemonDoesNotExistAfterRemove");

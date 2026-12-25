@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <Mib/Storage/Optional>
 #include <Mib/Storage/Variant>
 
 namespace NMib::NDaemon
@@ -30,6 +31,7 @@ namespace NMib::NDaemon
 		, EDaemonAction_RunAsProgramNoDebug
 		, EDaemonAction_Exists
 		, EDaemonAction_Restart
+		, EDaemonAction_Update
 	};
 
 	enum EReportError
@@ -117,6 +119,8 @@ namespace NMib::NDaemon
 
 		void f_SetMaxShutdownTime(fp64 const &_Seconds);
 		fp64 f_GetMaxShutdownTime() const;
+		bool f_HasMaxShutdownTime() const;
+		int32 f_GetMaxShutdownSeconds() const;
 
 		NContainer::TCVector<NStr::CStr> const &f_GetDaemonDependencies() const;
 		void f_SetDaemonDependencies(NContainer::TCVector<NStr::CStr> const &_Dependencies);
@@ -190,7 +194,7 @@ namespace NMib::NDaemon
 		NStr::CStr mp_CustomAction;
 		CDaemonActionParam mp_ActionParam;
 
-		fp64 mp_MaxShutdownTime = 12_hours;
+		NStorage::TCOptional<fp64> mp_MaxShutdownTime;
 
 		NContainer::TCMap<NStr::CStr, NStr::CStr> mp_LocalizedStrings;
 
@@ -248,6 +252,7 @@ namespace NMib::NDaemon
 
 		EActionResult f_Add(bool _bCheckForExisting = false);
 		EActionResult f_Remove();
+		EActionResult f_Update();
 
 		bool f_IsShutdown() const;
 
@@ -266,6 +271,7 @@ namespace NMib::NDaemon
 		static EDaemonFeature fs_SessionSupportedFeatures();
 		static void fs_QuitDaemon();
 		static bool fs_SupportsAutoRestart();
+		static fp64 fs_EffectiveMaxShutdownTime(fp64 _MaxShutdownTime);
 
 	protected:
 		CDaemonParams mp_Params;

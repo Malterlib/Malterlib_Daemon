@@ -224,6 +224,12 @@ namespace NMib::NDaemon
 					fs_ParseOptionArgument(Cmd, mp_DaemonName);
 				}
 			;
+			OptionHandlers["-daemon-update"] = OptionHandlers["UpdateService"] = [&](CCommandLineVector &_Cmd)
+				{
+					mp_Action = EDaemonAction_Update;
+					fs_ParseOptionArgument(Cmd, mp_DaemonName);
+				}
+			;
 			OptionHandlers["-daemon-start"] = OptionHandlers["StartService"] = [&](CCommandLineVector &_Cmd)
 				{
 					mp_Action = EDaemonAction_Start;
@@ -294,7 +300,11 @@ namespace NMib::NDaemon
 				{
 					NStr::CStr MaxShutdownTime;
 					fs_ParseOptionArgument(_Cmd, MaxShutdownTime);
-					mp_MaxShutdownTime = MaxShutdownTime.f_ToFloat(fp64(12_hours));
+					fp64 Seconds;
+					if (NStr::fg_StrDecimalToFloat(MaxShutdownTime.f_GetStr(), MaxShutdownTime.f_GetStr() + MaxShutdownTime.f_GetLen(), Seconds))
+						mp_MaxShutdownTime = Seconds;
+					else
+						mp_MaxShutdownTime.f_Clear();
 				}
 			;
 
@@ -615,7 +625,19 @@ namespace NMib::NDaemon
 
 	fp64 CDaemonParams::f_GetMaxShutdownTime() const
 	{
-		return mp_MaxShutdownTime;
+		return mp_MaxShutdownTime.f_Get(fp64(12_hours));
+	}
+
+	bool CDaemonParams::f_HasMaxShutdownTime() const
+	{
+		return !!mp_MaxShutdownTime;
+	}
+
+	// The max shutdown time for service managers that only take whole seconds. It is rounded up, since rounding less than a second down to 0
+	// would make systemd wait forever.
+	int32 CDaemonParams::f_GetMaxShutdownSeconds() const
+	{
+		return f_GetMaxShutdownTime().f_Ceil().f_ToInt();
 	}
 
 	void CDaemonParams::f_SetRunAsGroup(NStr::CStr const &_Group)
@@ -768,6 +790,17 @@ namespace NMib::NDaemon
 #endif
 	}
 
+	// The time the service manager waits for a daemon installed with the max shutdown time before it kills it.
+	fp64 CDaemon::fs_EffectiveMaxShutdownTime(fp64 _MaxShutdownTime)
+	{
+#ifdef DPlatformFamily_macOS
+		// launchd accepts a longer ExitTimeOut but kills the daemon after 60 seconds
+		return fg_Min(_MaxShutdownTime, fp64(60.0));
+#else
+		return _MaxShutdownTime;
+#endif
+	}
+
 	EActionResult CDaemon::f_ProcessCommand()
 	{
 		bool bHandled = false;
@@ -787,6 +820,17 @@ namespace NMib::NDaemon
 		case EDaemonAction_Remove:
 			{
 				CommandResult = f_Remove();
+			}
+			break;
+		case EDaemonAction_Update:
+			{
+				if (mp_Params.f_HasMaxShutdownTime())
+					CommandResult = f_Update();
+				else
+				{
+					f_ReportError("Specify the new max shutdown time with '--max-shutdown-time <Seconds>'");
+					CommandResult = EActionResult_Failure;
+				}
 			}
 			break;
 		case EDaemonAction_Start:

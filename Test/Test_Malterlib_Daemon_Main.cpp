@@ -3,6 +3,7 @@
 
 #include <Mib/Core/Core>
 #include <Mib/Daemon/Daemon>
+#include <Mib/Process/Platform>
 #include <stdlib.h>
 
 using namespace NMib;
@@ -37,9 +38,13 @@ int fg_DaemonMain(void *_pNativeHandle)
 				NMib::NStr::CStr Output;
 				Output += NSys::fg_UserManagement_GetProcessRealUserName() + "\n";
 				Output += NSys::fg_UserManagement_GetProcessRealGroupName() + "\n";
-				Output += NFile::CFile::fs_GetProgramDirectory();
+				Output += NFile::CFile::fs_GetProgramDirectory() + "\n";
+				Output += "{} {}"_f << NProcess::NPlatform::fg_Process_GetCurrentUID() << NTime::CTime::fs_NowUTC();
 
-				NFile::CFile::fs_WriteStringToFile(File, Output, false);
+				// The test reads the file as soon as it exists
+				CStr TempFile = File + ".tmp";
+				NFile::CFile::fs_WriteStringToFile(TempFile, Output, false);
+				NFile::CFile::fs_RenameFile(TempFile, File);
 				DMibConOut("Wrote file {}\n", File);
 			}
 			catch (NMib::NException::CException const &_Error)

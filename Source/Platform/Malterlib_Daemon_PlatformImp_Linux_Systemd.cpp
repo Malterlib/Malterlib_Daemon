@@ -161,7 +161,7 @@ namespace NMib::NDaemon
 			if (nParsed == 1)
 			{
 				NStr::CStr ExpectedExec = fsg_GetExecutableCommand(_Params);
-				if (ExpectedExec.f_CmpNoCase(Value) == 0)
+				if (ExpectedExec == Value)
 					return true;
 				else
 				{
@@ -476,6 +476,22 @@ namespace NMib::NDaemon
 		return EActionResult_Success;
 	}
 
+	EActionResult CSystemd::fp_ReloadUnits(CDaemonParams const &_Params) const
+	{
+		NStr::CStr Result;
+		NStr::CStr Error;
+		uint32 ExitCode = 0;
+
+		NStr::CStr Command = NStr::CStr::CFormat("{}daemon-reload") << fsg_GetSystemctlOptions(_Params);
+		if (!NMib::NProcess::CProcessLaunch::fs_LaunchBlock(mp_SystemCtlExecutable, Command, Result, Error, ExitCode) || ExitCode)
+		{
+			mp_pOwner->f_ReportError(NStr::CStr::CFormat("Error reloading units\nCommand {} returned with code {}: {}") << Command << ExitCode << Error);
+			return EActionResult_Failure;
+		}
+
+		return EActionResult_Success;
+	}
+
 	EActionResult CSystemd::f_Restart(CDaemonParams const &_Params, bool _bWait)
 	{
 		using namespace NStr;
@@ -498,6 +514,10 @@ namespace NMib::NDaemon
 			mp_pOwner->f_ReportInformation("Restart Daemon", "Daemon is not installed at '{}' so it has not been restarted"_f << LaunchFilePath);
 			return EActionResult_Success;
 		}
+
+		// f_Update can't reach the user sessions from an elevated process, so they can still have the old unit loaded
+		if (_Params.f_GetDaemonMode() == EDaemonMode_AllUsers && fp_ReloadUnits(_Params) == EActionResult_Failure)
+			return EActionResult_Failure;
 
 		CStr Result;
 		CStr Error;
@@ -690,6 +710,35 @@ namespace NMib::NDaemon
 	bool CSystemd::f_SupportsAutoRestart() const
 	{
 		return true;
+	}
+
+	EActionResult CSystemd::f_Update(CDaemonParams const &_Params)
+	{
+		if (!fp_CheckParamsSupported(_Params))
+			return EActionResult_Failure;
+
+		bool bExists;
+		if (f_Exists(_Params, bExists) == EActionResult_Failure)
+			return EActionResult_Failure;
+
+		if (bExists && !fp_IsUnitConfigThisExecutable(mp_pOwner, _Params))
+			return EActionResult_Failure;
+
+		if
+		(
+			fp_UpdateMaxShutdownTime(_Params, NStr::CStr(NStr::CStr::CFormat("{}/{}") << fp_GetUnitConfigDirectory(_Params) << fsg_GetUnitConfigFilename(_Params)), "TimeoutStopSec=")
+			!= EActionResult_Success
+		)
+		{
+			return EActionResult_Failure;
+		}
+
+		// The user sessions that run a daemon for all users can't be reached from an elevated process. They read the unit when they start
+		// or when f_Restart reloads it
+		if (_Params.f_GetDaemonMode() == EDaemonMode_AllUsers && NProcess::NPlatform::fg_Process_GetElevation() >= NProcess::EProcessElevation_IsElevated)
+			return EActionResult_Success;
+
+		return fp_ReloadUnits(_Params);
 	}
 
 	EActionResult CSystemd::f_Exists(CDaemonParams const &_Params, bool &_bExists) const

@@ -481,6 +481,14 @@ namespace NMib::NDaemon
 		return false;
 	}
 
+	EActionResult CGentoo::f_Update(CDaemonParams const &_Params)
+	{
+		if (!fp_CheckParamsSupported(_Params))
+			return EActionResult_Failure;
+
+		return fp_UpdateMaxShutdownTime(_Params, fp_GetScriptPath(_Params), "STOPTIMEOUT=");
+	}
+
 	EActionResult CGentoo::f_Exists(CDaemonParams const &_Params, bool &_bExists) const
 	{
 		if (!fp_CheckParamsSupported(_Params))

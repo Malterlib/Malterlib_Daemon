@@ -80,6 +80,8 @@ namespace NMib::NDaemon
 									"-AddServiceIfNotAdded [Daemon Name]   Adds the current executable to the system as a daemon if{\n}"
 									"                                      a daemon with the same name does not exist.{\n}"
 									"-RemoveService [Daemon Name]          Removes the program from the system daemon list.{\n}"
+									"-UpdateService [Daemon Name] --max-shutdown-time <Seconds>{\n}"
+									"                                      Changes the max shutdown time of an installed daemon.{\n}"
 									"-StartService [Daemon Name]           Attempts to start the daemon.{\n}"
 									"-StopService [Daemon Name]            Attempts to stop the daemon.{\n}"
 									"-RunAsProgram                         Runs the daemon on the command line.{\n}"
@@ -127,6 +129,11 @@ namespace NMib::NDaemon
 			else if (DaemonParams.f_GetAction() == NDaemon::EDaemonAction_Remove)
 			{
 				fg_ReportError("Error", "Failed to delete daemon.");
+				return 1;
+			}
+			else if (DaemonParams.f_GetAction() == NDaemon::EDaemonAction_Update)
+			{
+				fg_ReportError("Error", "Failed to update daemon.");
 				return 1;
 			}
 			else if (DaemonParams.f_GetAction() == NDaemon::EDaemonAction_Start)

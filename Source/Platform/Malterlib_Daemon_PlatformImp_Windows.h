@@ -30,6 +30,7 @@ namespace NMib::NDaemon
 		EActionResult f_Restart(bool _bWait);
 		EActionResult f_Add(bool _bCheckForExisting);
 		EActionResult f_Remove();
+		EActionResult f_Update();
 
 		EActionResult f_Exists(bool &_bExists) const;
 
@@ -68,6 +69,7 @@ namespace NMib::NDaemon
 		EActionResult fp_UserDaemonRemove();
 
 		void fp_UpdateService(SC_HANDLE _pService);
+		bool fp_UpdateMaxShutdownTime(SC_HANDLE _pService);
 		bool fp_PrepareUserAndGroup(CDaemonParams const &_Params, NMib::NStr::CWStr &o_RunAsUser, NMib::NStr::CWStrSecure &o_RunAsUserPassword);
 		NStr::CStr fp_GetAddCommandLine() const;
 		static void WINAPI fsp_ServiceStart(DWORD _nArgs, LPWSTR *_pArgs);

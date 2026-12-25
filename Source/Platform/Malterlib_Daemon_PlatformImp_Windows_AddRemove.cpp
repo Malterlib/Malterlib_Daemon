@@ -285,17 +285,98 @@ namespace NMib::NDaemon
 		if (!ChangeServiceConfig2W(_pService, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, &FailureActionFlags))
 			f_ReportError(NStr::CStr::CFormat("Failed to change service config: {}") << NMib::NPlatform::fg_Win32_GetLastErrorStr(0));
 
-		if (NMib::NPlatform::fg_IsVista())
-		{
-			SERVICE_PRESHUTDOWN_INFO PreShutDown;
-			PreShutDown.dwPreshutdownTimeout = (fp_GetDaemonParams().f_GetMaxShutdownTime() * 1000.0).f_ToInt();
-			ChangeServiceConfig2W(_pService, SERVICE_CONFIG_PRESHUTDOWN_INFO, &PreShutDown);
-		}
+		fp_UpdateMaxShutdownTime(_pService);
 
 		SERVICE_SID_INFO ServiceSidInfo = {0};
 		ServiceSidInfo.dwServiceSidType = SERVICE_SID_TYPE_UNRESTRICTED;
 		if (!ChangeServiceConfig2W(_pService, SERVICE_CONFIG_SERVICE_SID_INFO, &ServiceSidInfo))
 			f_ReportError(NStr::CStr::CFormat("Failed to set service SID type: {}") << NMib::NPlatform::fg_Win32_GetLastErrorStr(0));
+	}
+
+	bool CDaemon::CDetails::fp_UpdateMaxShutdownTime(SC_HANDLE _pService)
+	{
+		SERVICE_PRESHUTDOWN_INFO PreShutDown;
+		PreShutDown.dwPreshutdownTimeout = (fp_GetDaemonParams().f_GetMaxShutdownTime() * 1000.0).f_ToInt();
+		if (ChangeServiceConfig2W(_pService, SERVICE_CONFIG_PRESHUTDOWN_INFO, &PreShutDown))
+			return true;
+
+		f_ReportError(NStr::CStr::CFormat("Failed to set the max shutdown time: {}") << NMib::NPlatform::fg_Win32_GetLastErrorStr(0));
+		return false;
+	}
+
+	EActionResult CDaemon::CDetails::f_Update()
+	{
+		if (!fp_CheckParamsSupported(fp_GetDaemonParams()))
+			return EActionResult_Failure;
+
+		bool bDaemonExists;
+		if (f_Exists(bDaemonExists) == EActionResult_Failure)
+			return EActionResult_Failure;
+
+		if (!bDaemonExists)
+		{
+			f_ReportError("Daemon is not installed so it has not been updated");
+			return EActionResult_Failure;
+		}
+
+		if (fp_GetDaemonParams().f_GetDaemonMode() != EDaemonMode_Global)
+		{
+			f_ReportError("Windows has no max shutdown time for user daemons");
+			return EActionResult_Failure;
+		}
+
+		SC_HANDLE pServiceManager = fp_OpenSCManager();
+		if (!pServiceManager)
+		{
+			f_ReportError(NStr::CStr::CFormat("Unable to open service manager: {}") << NMib::NPlatform::fg_Win32_GetLastErrorStr(0));
+			return EActionResult_Failure;
+		}
+
+		auto CleanupServiceManager = fg_OnScopeExit
+			(
+				[&]
+				{
+					CloseServiceHandle(pServiceManager);
+				}
+			)
+		;
+
+		SC_HANDLE pService = OpenServiceW(pServiceManager, NStr::NPlatform::fg_StrToWindows(fp_GetDaemonParams().f_GetDaemonName()), SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG);
+		if (!pService)
+		{
+			f_ReportError(NStr::CStr::CFormat("Unable to open daemon: {}") << NMib::NPlatform::fg_Win32_GetLastErrorStr(0));
+			return EActionResult_Failure;
+		}
+
+		auto CleanupService = fg_OnScopeExit
+			(
+				[&]
+				{
+					CloseServiceHandle(pService);
+				}
+			)
+		;
+
+		uint32 ConfigSize = 0;
+		QueryServiceConfigW(pService, nullptr, 0, &ConfigSize);
+
+		NContainer::CByteVector ConfigData;
+		ConfigData.f_SetLen(ConfigSize);
+		auto *pConfig = (QUERY_SERVICE_CONFIGW *)ConfigData.f_GetArray();
+		if (!QueryServiceConfigW(pService, pConfig, ConfigSize, &ConfigSize))
+		{
+			f_ReportError(NStr::CStr::CFormat("Unable to read the config of the daemon: {}") << NMib::NPlatform::fg_Win32_GetLastErrorStr(0));
+			return EActionResult_Failure;
+		}
+
+		NStr::CStr InstalledCommandLine = NStr::CWStr(pConfig->lpBinaryPathName);
+		if (InstalledCommandLine.f_CmpNoCase(fp_GetAddCommandLine()) != 0)
+		{
+			f_ReportError(NStr::CStr::CFormat("Daemon name is already in use: {}") << InstalledCommandLine);
+			return EActionResult_Failure;
+		}
+
+		return fp_UpdateMaxShutdownTime(pService) ? EActionResult_Success : EActionResult_Failure;
 	}
 
 	EActionResult CDaemon::CDetails::f_Exists(bool &_bExists) const

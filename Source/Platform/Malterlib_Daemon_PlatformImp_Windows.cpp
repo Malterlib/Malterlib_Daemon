@@ -55,6 +55,13 @@ namespace NMib::NDaemon
 		return mp_pDetails->f_Remove();
 	}
 
+	// Change the max shutdown time of the installed daemon to the one in the parameters and leave the daemon running.
+	// Windows only limits the time a global daemon gets when the computer shuts down.
+	EActionResult CDaemon::f_Update()
+	{
+		return mp_pDetails->f_Update();
+	}
+
 	EActionResult CDaemon::f_Run()
 	{
 		return mp_pDetails->f_Run();

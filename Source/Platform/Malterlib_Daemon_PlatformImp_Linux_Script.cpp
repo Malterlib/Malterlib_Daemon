@@ -268,7 +268,7 @@ namespace NMib::NDaemon
 		Script += NStr::CStr::CFormat("SCRIPTNAME={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(fp_GetScriptPath(_Params));
 		Script += NStr::CStr::CFormat("PIDFILE={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(PidFilePath);
 		Script += NStr::CStr::CFormat("PIDDIRECTORY={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(NFile::CFile::fs_GetPath(PidFilePath));
-		Script += NStr::CStr::CFormat("STOPTIMEOUT={}\n") << _Params.f_GetMaxShutdownTime().f_ToInt();
+		Script += NStr::CStr::CFormat("STOPTIMEOUT={}\n") << _Params.f_GetMaxShutdownSeconds();
 		Script += NStr::CStr::CFormat("DAEMON_USER={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetRunAsUser());
 		Script += NStr::CStr::CFormat("DAEMON_GROUP={}\n") << NMib::NStr::fg_StrEscapeBashSingleQuotes(_Params.f_GetRunAsGroup());
 
@@ -589,6 +589,21 @@ namespace NMib::NDaemon
 	bool CScript::f_SupportsAutoRestart() const
 	{
 		return false;
+	}
+
+	EActionResult CScript::f_Update(CDaemonParams const &_Params)
+	{
+		if (!fp_CheckParamsSupported(_Params))
+			return EActionResult_Failure;
+
+		bool bExists;
+		if (f_Exists(_Params, bExists) == EActionResult_Failure)
+			return EActionResult_Failure;
+
+		if (bExists && !fp_IsScriptThisExecutable(_Params))
+			return EActionResult_Failure;
+
+		return fp_UpdateMaxShutdownTime(_Params, fp_GetScriptPath(_Params), "STOPTIMEOUT=");
 	}
 
 	EActionResult CScript::f_Exists(CDaemonParams const &_Params, bool &_bExists) const

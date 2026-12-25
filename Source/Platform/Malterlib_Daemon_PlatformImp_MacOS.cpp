@@ -50,6 +50,7 @@ namespace NMib::NDaemon
 		CFDictionaryRef f_CreateDictionaryFromParams(CDaemonParams const &_Params, bool _bDisabled = false);
 		EActionResult f_Add(bool _bCheckForExisting);
 		EActionResult f_Remove();
+		EActionResult f_Update();
 		EActionResult f_Exists(bool &_bExists) const;
 		bool f_IsShutdown() const;
 		void f_ReportInformation(NStr::CStr const &_Heading, NStr::CStr const &_Message) const;
@@ -70,6 +71,7 @@ namespace NMib::NDaemon
 
 	private:
 		bool fp_CheckParamsSupported() const;
+		bool fp_IsPlistThisExecutable(NStr::CStr const &_LaunchFilePath) const;
 	};
 
 	CDaemon::CDetails::CDetails(CDaemon *_pOwner)
@@ -568,7 +570,7 @@ namespace NMib::NDaemon
 		CFDictionarySetValue(pDict, CFSTR("KeepAlive"), kCFBooleanTrue);
 		CFDictionarySetValue(pDict, CFSTR("RunAtLoad"), kCFBooleanTrue);
 		// f_SetDictionaryValue(pDict, "ExitTimeOut", 0);	// Disable timeout, this seems to have broken on Yosemite
-		f_SetDictionaryValue(pDict, "ExitTimeOut", _Params.f_GetMaxShutdownTime().f_ToInt());
+		f_SetDictionaryValue(pDict, "ExitTimeOut", _Params.f_GetMaxShutdownSeconds());
 
 		int RelativePriority;
 		NStr::CStr ProcessType;
@@ -597,6 +599,48 @@ namespace NMib::NDaemon
 		return pDict;
 	}
 
+	bool CDaemon::CDetails::fp_IsPlistThisExecutable(NStr::CStr const &_LaunchFilePath) const
+	{
+		bool bThisExecutable = false;
+
+		NContainer::CByteVector LaunchFileContents = NFile::CFile::fs_ReadFile(_LaunchFilePath);
+		CFDataRef pXmlData = CFDataCreate(NULL, LaunchFileContents.f_GetArray(), LaunchFileContents.f_GetLen());
+		DMibDeprecatedSuppressStart
+		CFPropertyListRef pPropertyList = CFPropertyListCreateFromXMLData(NULL, pXmlData, kCFPropertyListImmutable, NULL);
+		DMibDeprecatedSuppressStop
+		CFRelease(pXmlData);
+
+		if (pPropertyList)
+		{
+			CFArrayRef pArguments = (CFArrayRef)CFDictionaryGetValue((CFDictionaryRef)pPropertyList, CFSTR("ProgramArguments"));
+			if (pArguments)
+			{
+				CFStringRef pExec = (CFStringRef)CFArrayGetValueAtIndex(pArguments, 0);
+				if (pExec)
+				{
+					CFStringRef pExecPath = CFStringCreateWithCString(NULL, mp_pOwner->mp_Params.f_GetExecutablePath().f_GetStr(), kCFStringEncodingUTF8);
+
+					if (CFStringCompare(pExecPath, pExec, kCFCompareCaseInsensitive) == kCFCompareEqualTo)
+						bThisExecutable = true;
+					else
+						f_ReportError(NStr::CStr::CFormat("Daemon name is already in use: {}") << _LaunchFilePath);
+
+					CFRelease(pExecPath);
+				}
+				else
+					f_ReportError(NStr::CStr::CFormat("Invalid daemon file: {}") << _LaunchFilePath);
+			}
+			else
+				f_ReportError(NStr::CStr::CFormat("Invalid daemon file: {}") << _LaunchFilePath);
+
+			CFRelease(pPropertyList);
+		}
+		else
+			f_ReportError(NStr::CStr::CFormat("Invalid daemon file: {}") << _LaunchFilePath);
+
+		return bThisExecutable;
+	}
+
 	EActionResult CDaemon::CDetails::f_Add(bool _bCheckForExisting)
 	{
 		if (!fp_CheckParamsSupported())
@@ -609,49 +653,7 @@ namespace NMib::NDaemon
 			try
 			{
 				if (NFile::CFile::fs_FileExists(LaunchFilePath, NFile::EFileAttrib_File))
-				{
-					EActionResult DaemonNameInUse = EActionResult_Failure;
-
-					NContainer::CByteVector LaunchFileContents = NFile::CFile::fs_ReadFile(LaunchFilePath);
-					CFDataRef pXmlData = CFDataCreate(NULL, LaunchFileContents.f_GetArray(), LaunchFileContents.f_GetLen());
-					DMibDeprecatedSuppressStart
-					CFPropertyListRef pPropertyList = CFPropertyListCreateFromXMLData(NULL, pXmlData, kCFPropertyListImmutable, NULL);
-					DMibDeprecatedSuppressStop
-					CFRelease(pXmlData);
-
-					if (pPropertyList)
-					{
-						CFArrayRef pArguments = (CFArrayRef)CFDictionaryGetValue((CFDictionaryRef)pPropertyList, CFSTR("ProgramArguments"));
-						if (pArguments)
-						{
-							CFStringRef pExec = (CFStringRef)CFArrayGetValueAtIndex(pArguments, 0);
-							if (pExec)
-							{
-								CFStringRef pExecPath = CFStringCreateWithCString(NULL, mp_pOwner->mp_Params.f_GetExecutablePath().f_GetStr(), kCFStringEncodingUTF8);
-
-								if (CFStringCompare(pExecPath, pExec, kCFCompareCaseInsensitive) == kCFCompareEqualTo)
-									DaemonNameInUse = EActionResult_Success;
-								else
-									f_ReportError(NStr::CStr::CFormat("Daemon name is already in use: {}") << LaunchFilePath);
-
-								CFRelease(pExecPath);
-							}
-							else
-								f_ReportError(NStr::CStr::CFormat("Invalid daemon file: {}") << LaunchFilePath);
-						}
-						else
-							f_ReportError(NStr::CStr::CFormat("Invalid daemon file: {}") << LaunchFilePath);
-
-						CFRelease(pPropertyList);
-					}
-					else
-						f_ReportError(NStr::CStr::CFormat("Invalid daemon file: {}") << LaunchFilePath);
-
-					if (DaemonNameInUse == EActionResult_Failure)
-						return EActionResult_Failure;
-					else
-						return EActionResult_Success;
-				}
+					return fp_IsPlistThisExecutable(LaunchFilePath) ? EActionResult_Success : EActionResult_Failure;
 			}
 			catch (NFile::CExceptionFile const &_Exception)
 			{
@@ -781,6 +783,71 @@ namespace NMib::NDaemon
 		}
 
 		return EActionResult_Failure;
+	}
+
+	EActionResult CDaemon::CDetails::f_Update()
+	{
+		if (!fp_CheckParamsSupported())
+			return EActionResult_Failure;
+
+		NStr::CStr LaunchFilePath = fs_GetPlistPath(mp_pOwner->mp_Params);
+
+		try
+		{
+			if (!NFile::CFile::fs_FileExists(LaunchFilePath, NFile::EFileAttrib_File))
+			{
+				f_ReportError(NStr::CStr::CFormat("Daemon file does not exist: {}") << LaunchFilePath);
+				return EActionResult_Failure;
+			}
+
+			if (!fp_IsPlistThisExecutable(LaunchFilePath))
+				return EActionResult_Failure;
+
+			NContainer::CByteVector LaunchFileContents = NFile::CFile::fs_ReadFile(LaunchFilePath);
+			CFDataRef pOldXmlData = CFDataCreate(NULL, LaunchFileContents.f_GetArray(), LaunchFileContents.f_GetLen());
+			DMibDeprecatedSuppressStart
+			CFPropertyListRef pPropertyList = CFPropertyListCreateFromXMLData(NULL, pOldXmlData, kCFPropertyListMutableContainers, NULL);
+			DMibDeprecatedSuppressStop
+			CFRelease(pOldXmlData);
+
+			auto CleanupPropertyList = g_OnScopeExit / [&]
+				{
+					if (pPropertyList)
+						CFRelease(pPropertyList);
+				}
+			;
+
+			if (!pPropertyList || CFGetTypeID(pPropertyList) != CFDictionaryGetTypeID())
+			{
+				f_ReportError(NStr::CStr::CFormat("Invalid daemon file: {}") << LaunchFilePath);
+				return EActionResult_Failure;
+			}
+
+			CFMutableDictionaryRef pDict = (CFMutableDictionaryRef)pPropertyList;
+			f_SetDictionaryValue(pDict, "ExitTimeOut", mp_pOwner->mp_Params.f_GetMaxShutdownSeconds());
+
+			DMibDeprecatedSuppressStart
+			CFDataRef pXmlData = CFPropertyListCreateXMLData(NULL, pPropertyList);
+			DMibDeprecatedSuppressStop
+			NContainer::CByteVector Data;
+			Data.f_Insert((uint8 const *)CFDataGetBytePtr(pXmlData), CFDataGetLength(pXmlData));
+			CFRelease(pXmlData);
+
+			// Without attributes, opening a file for writing resets its permissions
+			NFile::EFileAttrib Attributes = NFile::CFile::fs_GetAttributes(LaunchFilePath) | NFile::EFileAttrib_UnixAttributesValid;
+			NFile::CFile PlistFile;
+			PlistFile.f_Open(LaunchFilePath, NFile::EFileOpen_Write, Attributes);
+			PlistFile.f_Write(Data.f_GetArray(), Data.f_GetLen());
+			PlistFile.f_Close();
+		}
+		catch (NFile::CExceptionFile const &_Exception)
+		{
+			f_ReportError(NStr::CStr::CFormat("Failed to update daemon at {}: {}\nPerhaps you need to use sudo?") << LaunchFilePath << _Exception.f_GetErrorStr());
+			return EActionResult_Failure;
+		}
+
+		f_ReportInformation("Update Daemon", NStr::CStr::CFormat("Successfully updated daemon at {}") << LaunchFilePath);
+		return EActionResult_Success;
 	}
 
 	EActionResult CDaemon::CDetails::f_Exists(bool &_bExists) const
@@ -936,6 +1003,14 @@ namespace NMib::NDaemon
 	EActionResult CDaemon::f_Remove()
 	{
 		return mp_pDetails->f_Remove();
+	}
+
+	// Change the max shutdown time of the installed daemon to the one in the parameters and leave the daemon running.
+	// launchd reads it when the daemon is loaded, so it applies after f_Restart or a reboot, but not when launchd starts a daemon that
+	// exited on its own again.
+	EActionResult CDaemon::f_Update()
+	{
+		return mp_pDetails->f_Update();
 	}
 
 	EActionResult CDaemon::f_Run()

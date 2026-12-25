@@ -21,6 +21,7 @@ namespace NMib::NDaemon
 
 		virtual EActionResult f_Add(CDaemonParams const &_Params, bool _bCheckForExisting = false) override;
 		virtual EActionResult f_Remove(CDaemonParams const &_Params) override;
+		virtual EActionResult f_Update(CDaemonParams const &_Params) override;
 
 		virtual EActionResult f_Exists(CDaemonParams const &_Params, bool &_bExists) const override;
 

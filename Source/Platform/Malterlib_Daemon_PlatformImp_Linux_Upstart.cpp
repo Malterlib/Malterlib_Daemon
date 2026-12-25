@@ -409,6 +409,14 @@ namespace NMib::NDaemon
 		return true;
 	}
 
+	EActionResult CUpstart::f_Update(CDaemonParams const &_Params)
+	{
+		if (!fp_CheckParamsSupported(_Params))
+			return EActionResult_Failure;
+
+		return fp_UpdateMaxShutdownTime(_Params, NStr::CStr(NStr::CStr::CFormat("{}/{}") << fp_GetConfDirectory(_Params) << fsg_GetConfFilename(_Params)), "kill timeout ");
+	}
+
 	EActionResult CUpstart::f_Exists(CDaemonParams const &_Params, bool &_bExists) const
 	{
 		if (!fp_CheckParamsSupported(_Params))
