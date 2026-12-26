@@ -90,7 +90,7 @@ namespace NMib::NDaemon
 		void f_SetAction(EDaemonAction _Action);
 		EDaemonAction f_GetAction() const;
 		void f_SetActionParam(CDaemonActionParam const &_Param);
-		CDaemonActionParam const &f_GetActionParam() const;
+		DMibReturnsPart() CDaemonActionParam const &f_GetActionParam() const;
 
 		NStr::CStr f_GetDaemonGroup() const;
 		bool f_GetInteractive() const;
@@ -117,7 +117,7 @@ namespace NMib::NDaemon
 		void f_SetMaxShutdownTime(fp64 const &_Seconds);
 		fp64 f_GetMaxShutdownTime() const;
 
-		NContainer::TCVector<NStr::CStr> const &f_GetDaemonDependencies() const;
+		DMibReturnsPart() NContainer::TCVector<NStr::CStr> const &f_GetDaemonDependencies() const;
 		void f_SetDaemonDependencies(NContainer::TCVector<NStr::CStr> const &_Dependencies);
 
 		NStr::CStr f_GetExecutablePath() const;
@@ -230,7 +230,7 @@ namespace NMib::NDaemon
 		CDaemon(CDaemonParams const &_Params);
 		~CDaemon();
 
-		CDaemonParams const &f_GetDaemonParams() const;
+		DMibReturnsPart() CDaemonParams const &f_GetDaemonParams() const;
 
 		EActionResult f_ProcessCommand();
 
